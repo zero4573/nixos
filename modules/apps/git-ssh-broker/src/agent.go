@@ -23,12 +23,13 @@ const (
 const sshsigMagic = "SSHSIG"
 
 type signingAgent struct {
-	upstream string
-	keys     map[string]bool
-	logf     func(format string, args ...any)
+	upstream  string
+	keys      map[string]bool
+	loginKeys map[string]bool
+	logf      func(format string, args ...any)
 }
 
-func loadSigningKeys(paths []string) (map[string]bool, error) {
+func loadPublicKeys(paths []string) (map[string]bool, error) {
 	keys := map[string]bool{}
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
@@ -91,7 +92,8 @@ func (a *signingAgent) answer(msg []byte) []byte {
 		}
 		return filtered
 	case agentSignRequest:
-		if err := a.allowSign(msg[1:]); err != nil {
+		kind, err := a.allowSign(msg[1:])
+		if err != nil {
 			a.logf("agent: refused a signature: %v", err)
 			return failure
 		}
@@ -100,36 +102,39 @@ func (a *signingAgent) answer(msg []byte) []byte {
 			a.logf("agent: signing: %v", err)
 			return failure
 		}
-		a.logf("agent: signed a git signature")
+		a.logf("agent: signed %s", kind)
 		return reply
 	default:
 		return failure
 	}
 }
 
-func (a *signingAgent) allowSign(p []byte) error {
+func (a *signingAgent) allowSign(p []byte) (string, error) {
 	key, rest, err := readString(p)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if a.loginKeys[string(key)] {
+		return "with a login key", nil
 	}
 	if !a.keys[string(key)] {
-		return errors.New("not a signing key")
+		return "", errors.New("not a signing or login key")
 	}
 	data, _, err := readString(rest)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !bytes.HasPrefix(data, []byte(sshsigMagic)) {
-		return errors.New("not an SSHSIG signature (an SSH login?)")
+		return "", errors.New("not an SSHSIG signature (an SSH login?)")
 	}
 	ns, _, err := readString(data[len(sshsigMagic):])
 	if err != nil {
-		return err
+		return "", err
 	}
 	if string(ns) != "git" {
-		return fmt.Errorf("namespace %q, only git signatures are allowed", ns)
+		return "", fmt.Errorf("namespace %q, only git signatures are allowed", ns)
 	}
-	return nil
+	return "a git signature", nil
 }
 
 func (a *signingAgent) filterIdentities(reply []byte) ([]byte, error) {
@@ -150,7 +155,7 @@ func (a *signingAgent) filterIdentities(reply []byte) ([]byte, error) {
 			return nil, err
 		}
 		rest = r
-		if a.keys[string(key)] {
+		if a.keys[string(key)] || a.loginKeys[string(key)] {
 			writeString(&out, key)
 			writeString(&out, comment)
 			kept++

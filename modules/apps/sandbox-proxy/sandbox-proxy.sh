@@ -13,6 +13,7 @@ MCP_PROXY_PORT=8080
 MCP_HOST_PORT="${SANDBOX_PROXY_MCP_HOST_PORT:-47180}"
 MCP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-servers.json"
 MCP_HOST_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-host.json"
+SSH_LOGIN_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/ssh-login-keys.json"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -41,6 +42,11 @@ Usage:
   sandbox-proxy sandbox-mcp-config
   sandbox-proxy host-mcp-config   (the same servers at 127.0.0.1:$MCP_HOST_PORT;
                                    also kept in ~/.config/sandbox-proxy/mcp-host.json)
+  sandbox-proxy ssh-login add <name> (--file <key.pub> | --op-item <1password SSH key item>)
+  sandbox-proxy ssh-login remove <name>
+  sandbox-proxy ssh-login list
+  sandbox-proxy sandbox-ssh-login-keys <dir>   (writes <dir>/<name>.pub, prints
+                                                the paths; used by claude-sandbox)
 USAGE
 }
 
@@ -566,6 +572,93 @@ cmd_mcp_add() {
   echo "sandbox-proxy: added MCP server '$name' -> $url (the proxy is updated on the next sandbox start; running sandboxes need a restart to see it)"
 }
 
+ssh_login_config_json() {
+  if [ -s "$SSH_LOGIN_CONFIG" ]; then cat "$SSH_LOGIN_CONFIG"; else echo '{}'; fi
+}
+
+valid_public_key() {
+  [[ "$1" =~ ^(ssh-[a-z0-9-]+|ecdsa-sha2-nistp[0-9]+|sk-[a-z0-9@.-]+)\ [A-Za-z0-9+/]+=*(\ [^[:cntrl:]]*)?$ ]]
+}
+
+cmd_ssh_login() {
+  local sub="${1:-}" name
+  shift || true
+  case "$sub" in
+    add) cmd_ssh_login_add "$@" ;;
+    remove)
+      name="${1:-}"
+      if ! valid_mcp_name "$name"; then
+        echo "sandbox-proxy: ssh-login remove requires a key name" >&2
+        exit 1
+      fi
+      mkdir -p "$(dirname "$SSH_LOGIN_CONFIG")"
+      ssh_login_config_json | jq --arg n "$name" 'del(.[$n])' > "$SSH_LOGIN_CONFIG.tmp"
+      mv "$SSH_LOGIN_CONFIG.tmp" "$SSH_LOGIN_CONFIG"
+      echo "sandbox-proxy: removed SSH login key '$name' (running sandboxes keep it until restarted)"
+      ;;
+    list)
+      ssh_login_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.source)\t\(.value.publicKey)"'
+      ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+cmd_ssh_login_add() {
+  local name="${1:-}" file="" op_item="" key source
+  if ! valid_mcp_name "$name"; then
+    echo "sandbox-proxy: ssh-login add requires a name matching [a-z0-9-]+" >&2
+    exit 1
+  fi
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --file) file="${2:-}"; shift 2 ;;
+      --op-item) op_item="${2:-}"; shift 2 ;;
+      *) echo "sandbox-proxy: unknown ssh-login add option: $1" >&2; exit 1 ;;
+    esac
+  done
+  if [ -n "$file" ] && [ -z "$op_item" ]; then
+    key="$(head -n1 "$file")" || exit 1
+    source="file:$file"
+  elif [ -n "$op_item" ] && [ -z "$file" ]; then
+    if ! command -v op >/dev/null 2>&1; then
+      echo "sandbox-proxy: 1Password CLI (op) not found" >&2
+      exit 1
+    fi
+    ensure_op_signed_in
+    if ! key="$(op item get "$op_item" --fields 'label=public key' 2>&1)"; then
+      echo "sandbox-proxy: could not read the public key of 1Password item '$op_item': $key" >&2
+      exit 1
+    fi
+    source="1password:$op_item"
+  else
+    echo "sandbox-proxy: ssh-login add takes one of --file or --op-item" >&2
+    exit 1
+  fi
+  if ! valid_public_key "$key"; then
+    echo "sandbox-proxy: not an OpenSSH public key: $key" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$SSH_LOGIN_CONFIG")"
+  ssh_login_config_json | jq --arg n "$name" --arg k "$key" --arg s "$source" \
+    '.[$n] = {publicKey: $k, source: $s}' > "$SSH_LOGIN_CONFIG.tmp"
+  mv "$SSH_LOGIN_CONFIG.tmp" "$SSH_LOGIN_CONFIG"
+  echo "sandbox-proxy: added SSH login key '$name' (new sandboxes can log in with it; running ones need a restart)"
+}
+
+cmd_sandbox_ssh_login_keys() {
+  local dir="${1:-}" name key
+  if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+    echo "sandbox-proxy: sandbox-ssh-login-keys requires an existing directory" >&2
+    exit 1
+  fi
+  while IFS=$'\t' read -r name key; do
+    if ! valid_mcp_name "$name" || ! valid_public_key "$key"; then continue; fi
+    printf '%s\n' "$key" > "$dir/$name.pub"
+    printf '%s\n' "$dir/$name.pub"
+  done < <(ssh_login_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.publicKey)"')
+}
+
 cmd_mcp_configured() {
   [ "$(mcp_config_json | jq 'length')" -gt 0 ]
 }
@@ -663,5 +756,7 @@ case "${1:-}" in
   mcp-configured) cmd_mcp_configured ;;
   sandbox-mcp-config) cmd_sandbox_mcp_config ;;
   host-mcp-config) cmd_host_mcp_config ;;
+  ssh-login) shift; cmd_ssh_login "$@" ;;
+  sandbox-ssh-login-keys) shift; cmd_sandbox_ssh_login_keys "$@" ;;
   *) usage; exit 1 ;;
 esac

@@ -148,6 +148,9 @@ What the session can see and change follows Claude's own settings:
     drops is yours (programs.gitSshBroker.rewritableBranches and
     identityEmails: rebasing your own branch and pushing it again); commits are signed through its git-signatures-only agent
     with the configured signing keys (unsigned without a host agent)
+  * SSH logins with the `sandbox-proxy ssh-login` keys through the same
+    agent (sandbox ssh, your known_hosts read-only); any host that takes
+    those keys, so list only dev-environment keys
   * a main clone's .git given read-write keeps its config and hooks
     read-only, so `git branch -d` there prints "could not write config
     file ... Device or resource busy" (it tries to drop the branch's
@@ -400,17 +403,32 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]]; then
   for e in "${identity_emails[@]}"; do [[ -n "$e" ]] && broker_args+=(--identity-email "$e"); done
   upstream_agent="${SSH_AUTH_SOCK:-${GIT_SSH_BROKER_UPSTREAM_AGENT:-}}"
   upstream_agent="${upstream_agent/#\~/$HOME}"
-  signing_keys=()
-  IFS=':' read -ra configured_keys <<< "${SANDBOX_SIGNING_KEYS:-}"
-  for k in "${configured_keys[@]}"; do
-    k="${k/#\~/$HOME}"
-    [[ -n "$k" && -f "$k" ]] && signing_keys+=("$k")
-  done
-  if [[ ${#signing_keys[@]} -gt 0 && -S "$upstream_agent" ]]; then
+  existing_key_files() {
+    local k
+    local -a configured
+    IFS=':' read -ra configured <<< "$1"
+    for k in "${configured[@]}"; do
+      k="${k/#\~/$HOME}"
+      [[ -n "$k" && -f "$k" ]] && printf '%s\n' "$k"
+    done
+  }
+  mapfile -t signing_keys < <(existing_key_files "${SANDBOX_SIGNING_KEYS:-}")
+  if [[ -n "${SANDBOX_LOGIN_KEYS:-}" ]]; then
+    mapfile -t login_keys < <(existing_key_files "$SANDBOX_LOGIN_KEYS")
+  elif command -v sandbox-proxy >/dev/null 2>&1; then
+    mkdir -p "$tmp_dir/ssh-login-keys"
+    mapfile -t login_keys < <(sandbox-proxy sandbox-ssh-login-keys "$tmp_dir/ssh-login-keys" 2>/dev/null || true)
+  else
+    login_keys=()
+  fi
+  if [[ $(( ${#signing_keys[@]} + ${#login_keys[@]} )) -gt 0 && -S "$upstream_agent" ]]; then
     broker_args+=(--agent-socket "$git_broker_dir/agent.sock" --upstream-agent "$upstream_agent")
     for k in "${signing_keys[@]}"; do broker_args+=(--signing-key "$k"); done
+    for k in "${login_keys[@]}"; do broker_args+=(--login-key "$k"); done
   elif [[ ${#signing_keys[@]} -gt 0 ]]; then
     warn "no ssh-agent at '$upstream_agent': sessions commit unsigned"
+  elif [[ ${#login_keys[@]} -gt 0 ]]; then
+    warn "no ssh-agent at '$upstream_agent': no SSH logins with the login keys"
   fi
 
   log "starting git-ssh-broker (its log: $launch_log)"
@@ -429,11 +447,12 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]]; then
       -e "GIT_SSH_BROKER_SOCKET=$git_broker_dir/git.sock"
     )
     if [[ -S "$git_broker_dir/agent.sock" ]]; then
-      git_signing=1
+      [[ ${#signing_keys[@]} -gt 0 ]] && git_signing=1
       git_mounts+=(-v "$git_broker_dir/agent.sock:$git_broker_dir/agent.sock")
       git_env_flags+=(-e "SSH_AUTH_SOCK=$git_broker_dir/agent.sock")
-      for k in "${signing_keys[@]}"; do git_mounts+=(-v "$k:$k:ro"); done
+      for k in "${signing_keys[@]}" "${login_keys[@]}"; do git_mounts+=(-v "$k:$k:ro"); done
       [[ -f "$HOME/.ssh/allowed_signers" ]] && git_mounts+=(-v "$HOME/.ssh/allowed_signers:$HOME/.ssh/allowed_signers:ro")
+      [[ ${#login_keys[@]} -gt 0 && -f "$HOME/.ssh/known_hosts" ]] && git_mounts+=(-v "$HOME/.ssh/known_hosts:$HOME/.ssh/known_hosts:ro")
     fi
   else
     warn "git-ssh-broker didn't come up: no git over SSH in this session"

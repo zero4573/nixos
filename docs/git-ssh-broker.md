@@ -10,7 +10,8 @@ on the Go standard library only, so every line between a sandbox and the
 
 Options (`programs.gitSshBroker.*`): `signingKeys`, `rewritableBranches`
 (default `feature/*`) and `identityEmails` (default the `hostConfig.git`
-emails).
+emails). Login keys aren't Nix config: `sandbox-proxy ssh-login` keeps them
+(see Login keys).
 
 ## Git socket
 
@@ -78,10 +79,31 @@ The sandbox's `SSH_AUTH_SOCK` is a filtering ssh-agent in front of the host's
 request starts with a session id, never the SSHSIG magic, so logins are refused,
 as is every other agent request.
 
+### Login keys
+
+Login keys (`--login-key`) are listed too and signed for without any check, so
+the sandbox's own `ssh` can log in with them (to dev environments, without a
+password). They live outside Nix, in `~/.config/sandbox-proxy/ssh-login-keys.json`
+(public keys only), managed with `sandbox-proxy ssh-login add <name> --file
+<key.pub>` or `--op-item <1Password SSH key item>` (its `public key` field),
+`remove` and `list`; each launch writes them to its temp dir with
+`sandbox-proxy sandbox-ssh-login-keys` and passes them to the broker.
+`SANDBOX_LOGIN_KEYS` (colon-separated `.pub` paths) replaces that list for one
+launch. The
+agent only sees a session id, not the host, so it can't limit where a login
+goes: a login key reaches every host that accepts it, and can be forwarded on
+from there with `ssh -A`. Keep these keys scoped to dev hosts and out of
+`signingKeys` and off your git hosts. With login keys the launcher mounts
+`~/.ssh/known_hosts` read-only, so a host you haven't connected to from the
+host machine fails verification until you do. Your `~/.ssh/config` isn't
+mounted: name the user and host on the command line.
+
 ## Residual risk
 
 Anything in a sandbox can push (non-force, or rewriting your own commits on a
-rewritable branch) to any repo your keys reach, and sign commits as you.
+rewritable branch) to any repo your keys reach, and sign commits as you. With
+login keys it can also log in to, and run anything on, every host those keys
+open.
 1Password still asks to approve the broker's use of the keys.
 
 ## Tests

@@ -130,6 +130,11 @@ encoded or unreadable bodies.
 - Anything inside a claude-sandbox or kiro-sandbox (agent, install script,
   nested container) can call the MCP proxy as you, so each token's scopes are
   the real limit: keep them read-only, except ticket creation if wanted.
+- SSH login keys for the sandboxes: `sandbox-proxy ssh-login add <name>
+  (--file <key.pub> | --op-item <item>)` stores a public key in
+  `~/.config/sandbox-proxy/ssh-login-keys.json`; git-ssh-broker's agent then
+  lets sandboxes log in with it through the host's agent. No container is
+  involved; see [git-ssh-broker](./git-ssh-broker.md#login-keys) for the risk.
 - The npm cache keeps every tarball fetched; `sandbox-proxy prune [--days N]` (default 60) drops
   npm tarballs unused for N days. Image blobs expire by themselves after 7 days.
 

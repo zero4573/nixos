@@ -69,6 +69,11 @@ case "$1" in
   sandbox-maven-settings) echo '<settings/>' ;;
   sandbox-maven-repo-url) echo 'http://registry-proxy:7080/artifactory/java-virtual' ;;
   sandbox-gradle-init) echo 'allprojects {}' ;;
+  sandbox-ssh-login-keys)
+    [[ -n "${STUB_LOGIN_KEY:-}" ]] || exit 0
+    echo "$STUB_LOGIN_KEY" > "$2/dev.pub"
+    echo "$2/dev.pub"
+    ;;
   *) exit 1 ;;
 esac
 STUB
@@ -412,7 +417,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   new_home broker
   mkdir -p "$home/.ssh"
   ssh-keygen -q -t ed25519 -N '' -f "$home/.ssh/work" >/dev/null
-  touch "$home/.ssh/allowed_signers"
+  touch "$home/.ssh/allowed_signers" "$home/.ssh/known_hosts"
   ssh-agent -D -a "$root/agent.sock" >/dev/null 2>&1 &
   agent_pid=$!
   for _ in $(seq 1 50); do [[ -S "$root/agent.sock" ]] && break; sleep 0.1; done
@@ -424,6 +429,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   assert_mount broker "$home/.ssh/work.pub:$home/.ssh/work.pub:ro" "broker: signing key mounted read-only"
   assert_mount broker "$home/.ssh/allowed_signers:$home/.ssh/allowed_signers:ro" "broker: allowed signers mounted read-only"
   assert_no_mount broker "$home/.ssh/missing.pub:$home/.ssh/missing.pub:ro" "broker: a missing key is skipped"
+  assert_no_mount broker "$home/.ssh/known_hosts:$home/.ssh/known_hosts:ro" "broker: no known_hosts without login keys"
   if gitenv broker | grep -qx "GIT_SSH_COMMAND=$GIT_SSH_BROKER client" && gitenv broker | grep -qx 'GIT_SSH_VARIANT=ssh' \
     && gitenv broker | grep -qE '^SSH_AUTH_SOCK=.*/agent\.sock$'; then
     ok "broker: GIT_SSH_COMMAND and SSH_AUTH_SOCK point at the broker"
@@ -466,6 +472,30 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   else
     ok "broker: no rewrite configuration, no rewrite flags"
   fi
+  new_home loginonly
+  mkdir -p "$home/.ssh"
+  ssh-keygen -q -t ed25519 -N '' -f "$home/.ssh/dev" >/dev/null
+  touch "$home/.ssh/known_hosts"
+  ssh-agent -D -a "$root/agent3.sock" >/dev/null 2>&1 &
+  agent_pid=$!
+  for _ in $(seq 1 50); do [[ -S "$root/agent3.sock" ]] && break; sleep 0.1; done
+  git_ssh_broker="$root/broker-wrapper" SSH_AUTH_SOCK="$root/agent3.sock" STUB_PROXY=1 STUB_LOGIN_KEY="$(cat "$home/.ssh/dev.pub")" \
+    run_case loginonly
+  kill "$agent_pid" 2>/dev/null || true
+  login_key="$(grep -A1 -x -- '--login-key' "$root/out-loginonly/broker.args" | tail -n1)"
+  if [[ "$login_key" == */ssh-login-keys/dev.pub ]] && ! grep -qx -- '--signing-key' "$root/out-loginonly/broker.args"; then
+    ok "broker: sandbox-proxy's login keys passed as --login-key"
+  else
+    fail "broker: login args: $(tr '\n' ' ' < "$root/out-loginonly/broker.args")"
+  fi
+  if gitenv loginonly | grep -qE '^SSH_AUTH_SOCK=.*/agent\.sock$'; then ok "broker: login keys alone start the agent"; else fail "broker: no agent with login keys: $(gitenv loginonly)"; fi
+  if gitenv loginonly | grep -qx 'GIT_CONFIG_KEY_2=commit.gpgSign' && gitenv loginonly | grep -qx 'GIT_CONFIG_VALUE_2=false'; then
+    ok "broker: login keys alone leave commit signing off"
+  else
+    fail "broker: login keys turned signing on: $(gitenv loginonly)"
+  fi
+  assert_mount loginonly "$login_key:$login_key:ro" "broker: login key mounted read-only"
+  assert_mount loginonly "$home/.ssh/known_hosts:$home/.ssh/known_hosts:ro" "broker: known_hosts mounted read-only with login keys"
 else
   echo "skip: broker cases (set GIT_SSH_BROKER to a git-ssh-broker binary; needs ssh-agent, ssh-keygen)"
 fi

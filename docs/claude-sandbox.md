@@ -233,7 +233,11 @@ sockets mounted in. Neither a host SSH key nor the host agent is ever reachable.
 - The agent socket (`SSH_AUTH_SOCK`) signs git signatures only, with
   `SANDBOX_SIGNING_KEYS` (public halves mounted read-only), through the host's
   `SSH_AUTH_SOCK` or `GIT_SSH_BROKER_UPSTREAM_AGENT`. `~/.ssh/allowed_signers` is
-  mounted read-only for verifying signatures.
+  mounted read-only for verifying signatures. It also signs anything, SSH
+  logins included, with the `sandbox-proxy ssh-login` keys (or `SANDBOX_LOGIN_KEYS`),
+  so the sandbox's `ssh` reaches dev hosts without a password; then
+  `~/.ssh/known_hosts` is mounted read-only too. Login keys alone start the
+  agent but leave commit signing off.
 - Commits get their author from the host's global git config (a `/nix/store`
   file with per-remote identity includes) and are signed through the broker's
   agent. Without keys or agent, signing is turned off and sessions still commit

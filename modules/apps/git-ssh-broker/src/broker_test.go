@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"os"
@@ -397,7 +398,7 @@ func TestParseSSHArgs(t *testing.T) {
 func signingSetup(t *testing.T) (dir, sock string) {
 	need(t, "ssh-keygen", "ssh-agent", "ssh-add")
 	dir = t.TempDir()
-	for _, k := range []string{"signing", "other"} {
+	for _, k := range []string{"signing", "login", "other"} {
 		out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", k, "-f", filepath.Join(dir, k)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("ssh-keygen: %v\n%s", err, out)
@@ -415,7 +416,7 @@ func signingSetup(t *testing.T) (dir, sock string) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, k := range []string{"signing", "other"} {
+	for _, k := range []string{"signing", "login", "other"} {
 		add := exec.Command("ssh-add", "-q", filepath.Join(dir, k))
 		add.Env = append(os.Environ(), "SSH_AUTH_SOCK="+upstream)
 		if out, err := add.CombinedOutput(); err != nil {
@@ -424,7 +425,11 @@ func signingSetup(t *testing.T) (dir, sock string) {
 		// ssh-keygen falls back to the private key file next to the .pub
 		os.Remove(filepath.Join(dir, k))
 	}
-	keys, err := loadSigningKeys([]string{filepath.Join(dir, "signing.pub")})
+	keys, err := loadPublicKeys([]string{filepath.Join(dir, "signing.pub")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logins, err := loadPublicKeys([]string{filepath.Join(dir, "login.pub")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +439,7 @@ func signingSetup(t *testing.T) (dir, sock string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	go (&signingAgent{upstream: upstream, keys: keys, logf: t.Logf}).serve(l)
+	go (&signingAgent{upstream: upstream, keys: keys, loginKeys: logins, logf: t.Logf}).serve(l)
 	return dir, sock
 }
 
@@ -447,7 +452,7 @@ func TestSigningAgent(t *testing.T) {
 	list := exec.Command("ssh-add", "-L")
 	list.Env = env
 	out, _ := list.CombinedOutput()
-	if !bytes.Contains(out, []byte(" signing")) || bytes.Contains(out, []byte(" other")) {
+	if !bytes.Contains(out, []byte(" signing")) || !bytes.Contains(out, []byte(" login")) || bytes.Contains(out, []byte(" other")) {
 		t.Fatalf("ssh-add -L through the filter:\n%s", out)
 	}
 
@@ -465,6 +470,48 @@ func TestSigningAgent(t *testing.T) {
 	}
 	if err := sign("other", "git"); err == nil {
 		t.Fatal("a key that isn't a signing key signed")
+	}
+	if err := sign("login", "file"); err != nil {
+		t.Fatalf("a login key was refused a signature: %v", err)
+	}
+}
+
+func TestLoginKeySignsLogins(t *testing.T) {
+	dir, sock := signingSetup(t)
+	loginRequest := func(pubFile string) []byte {
+		data, err := os.ReadFile(filepath.Join(dir, pubFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blob, err := base64.StdEncoding.DecodeString(strings.Fields(string(data))[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p bytes.Buffer
+		p.WriteByte(agentSignRequest)
+		writeString(&p, blob)
+		writeString(&p, []byte("\x00\x00\x00\x20session-id...userauth request"))
+		p.Write([]byte{0, 0, 0, 0})
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if err := writeAgentMsg(c, p.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := readAgentMsg(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	const agentSignResponse = 14
+	if got := loginRequest("login.pub"); len(got) == 0 || got[0] != agentSignResponse {
+		t.Fatalf("a login key's SSH login signature was refused: %v", got)
+	}
+	if got := loginRequest("signing.pub"); !bytes.Equal(got, []byte{agentFailure}) {
+		t.Fatalf("a signing key signed an SSH login: %v", got)
 	}
 }
 
