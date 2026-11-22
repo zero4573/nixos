@@ -8,8 +8,11 @@ sandbox-proxy's MCP servers on host loopback (started on demand), the session
 tools are on the sandbox PATH with `TIX_*` passed in, and Claude's LSP tool
 comes from `programs.claudeSandbox.lspServers`, not tix.
 
-The input is fetched over ssh with your Bitbucket key. Try local tix changes
-with `--override-input tix git+file:///path/to/andy-tix`.
+The input is fetched over ssh with your Bitbucket key. To build from a local
+andy-tix checkout instead, without pushing it or touching `flake.lock`, run
+`TIX_LOCAL=../andy-tix ./nixos-rebuild.sh <host>`: it adds `--override-input tix
+git+file://<checkout> --no-write-lock-file`. Nix takes the checkout's tracked
+files as they are, committed or not, so a new file needs a `git add` first.
 
 ```mermaid
 flowchart LR

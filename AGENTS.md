@@ -95,6 +95,7 @@ Hosts:
 nix flake check --no-build              # fast: evaluate all modules/configs
 nix build .#nixosConfigurations.<host>.config.system.build.toplevel --dry-run
 ./nixos-rebuild.sh <host>                # nixos-rebuild switch --sudo --flake .#<host>
+TIX_LOCAL=../andy-tix ./nixos-rebuild.sh <host>   # tix from a local checkout (tracked files), lock untouched
 bash modules/apps/claude/claude-sandbox-test.sh   # sandbox launcher (stubbed podman)
 bash modules/apps/claude/claude-sandbox-self-check-test.sh   # sandbox-self-check command
 bash modules/apps/asdf/asdf-gcroots-test.sh       # asdf GC roots (minimal PATH)
