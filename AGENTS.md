@@ -38,7 +38,7 @@ modules/apps/git-ssh-broker/    git over SSH + commit signing for claude-sandbox
 modules/apps/review-broker/     deep reviews on kiro models of other families for Claude sessions (Go source in src/, package `.#review-broker`): one per Claude session in a tix ticket workspace, on the host; runs the kiro sandbox launcher with `--model` from `programs.reviewBroker.models`, statuses ok/usage-limit/timeout/failed/refused, never runs git
 modules/apps/tix.nix wires the tix flake input (ticket workflow + Obsidian vaults, its own repo) to this machine: sandbox, sandbox-proxy MCP, session rules
 modules/apps/{zed,zsh}/         app module + its config files
-modules/apps/herdr/             herdr config (notifications, Claude usage rows, kiro usage rows read from the kiro sandbox's session records (`usage ERROR` when their format changes), startup screens off, new workspaces in ~ with a name prompt) + local.layouts plugin (herdr-layout.sh)
+modules/apps/herdr/             herdr config (notifications, Claude usage rows, kiro usage rows read from the kiro sandbox's session records (`usage ERROR` when their format changes), startup screens off, new workspaces in ~ with a name prompt)
 modules/apps/ttt.nix            ttt wrapper (LSP servers, ttt-prettier, git signature fix), merged ttt settings, its herdr plugin
 modules/corp/{tailscale,globalprotect,teamviewer,zscaler,beyondtrust,intune}.nix
 modules/flatpak/flatpak.nix

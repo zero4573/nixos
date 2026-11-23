@@ -7,35 +7,7 @@
   flake.homeModules.herdr = { lib, pkgs, ... }:
   let
     herdr = lib.getExe pkgs.herdr;
-    layoutScript = pkgs.writeShellApplication {
-      name = "herdr-layout";
-      runtimeInputs = [ pkgs.herdr pkgs.jq ];
-      text = builtins.readFile ./herdr-layout.sh;
-    };
-    layoutAction = id: title: {
-      inherit id title;
-      contexts = [ "workspace" ];
-      command = [ (lib.getExe layoutScript) id ];
-    };
     toml = pkgs.formats.toml { };
-    # a real file in its own directory: herdr resolves a symlinked manifest
-    # and would take its /nix/store parent as the plugin root
-    layoutsPlugin = pkgs.runCommand "herdr-layouts-plugin" { } ''
-      mkdir $out
-      cp ${layoutsManifest} $out/herdr-plugin.toml
-    '';
-    layoutsManifest = toml.generate "herdr-plugin.toml" {
-      id = "local.layouts";
-      name = "Layouts";
-      version = "0.1.0";
-      min_herdr_version = "0.9.0";
-      description = "Lay out the current tab: Claude beside ttt, with or without a shell";
-      platforms = [ "linux" ];
-      actions = [
-        (layoutAction "full" "Layout: Claude | ttt over two shells")
-        (layoutAction "simple" "Layout: Claude | ttt")
-      ];
-    };
   in {
     xdg.configFile."herdr/config.toml".source =
       toml.generate "herdr-config.toml" {
@@ -80,24 +52,10 @@
           [ { token = "$credits"; dim = true; } ]
           [ { token = "$usage_error"; fg = "#e06c75"; bold = true; } ]
         ];
-        keys.command = [
-          {
-            key = "prefix+a";
-            type = "plugin_action";
-            command = "local.layouts.full";
-            description = "layout: Claude | ttt over two shells";
-          }
-        ];
       };
 
-    home.activation.herdrLayoutsPlugin = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${herdr} plugin unlink local.layouts >/dev/null 2>&1 || true
-      run ${herdr} plugin link ${layoutsPlugin} >/dev/null \
-        || warnEcho "herdr: couldn't link the local.layouts plugin"
-    '';
-
     # a running herdr server keeps the config it started with
-    home.activation.herdrReloadConfig = lib.hm.dag.entryAfter [ "linkGeneration" "herdrLayoutsPlugin" ] ''
+    home.activation.herdrReloadConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
       run ${herdr} server reload-config >/dev/null 2>&1 || true
     '';
   };

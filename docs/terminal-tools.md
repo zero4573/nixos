@@ -57,16 +57,6 @@ The home module writes `~/.config/herdr/config.toml` (read-only, Nix-owned):
 - **Startup screens off**: `onboarding = false` (herdr can't record it in a
   read-only file), and `update.version_check`/`manifest_check` off, which also
   stops announcements and release notes. Updates come from nixpkgs.
-- **Layouts**: the `local.layouts` plugin, linked on every activation, splits
-  the current pane rather than replacing the tab:
-  - `prefix+a`: Claude | ttt over a shell
-  - no key: Claude | ttt (the plugin's `simple` action)
-
-  ttt opens the left pane's directory; the sandboxed `claude` (by its
-  `/etc/profiles/per-user` path, so another `claude` earlier on PATH can't start
-  instead) starts in the left pane only when it sits at a shell prompt. The
-  plugin's manifest is generated and re-linked on every activation, then the
-  running server's config is reloaded.
 
 ## ttt
 
@@ -100,7 +90,7 @@ activation. The plugin directory is `herdr-plugin/` of the same ttt release as
 the installed package (`pkgs.ttt.src`), so plugin and editor stay in step.
 `plugin link` fetches nothing and runs no build step, unlike `plugin install`,
 which would curl-install a second ttt. Unlinking first makes a changed store path
-replace the old link. `local.layouts` is linked the same way.
+replace the old link.
 
 Alacritty (`modules/apps/terminals.nix`) sets the selection colours (`#f9e2af`
 on `#1e1e2e`). Inside Claude Code's fullscreen UI, Claude draws its own
