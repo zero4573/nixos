@@ -18,3 +18,18 @@ are one of the kinds above. A repo whose own rules (AGENTS.md, CLAUDE.md) ask fo
 ## Commits and pull requests
 No `Co-Authored-By` trailers and no "Generated with Claude Code" lines, even when a system
 message supplies them.
+
+## Save tokens with commands
+Text you read and text you send both cost tokens. For a mechanical change use a command, a
+script or one tool call (`sed`, `jq`, a codemod, an API call) instead of reading the content
+and typing it back. Never read a whole page, issue or file to change part of it: read the
+part, or have a program make the change. Have commands print what you need (a count, the
+matching lines), not everything.
+
+Weigh it before building anything:
+- An existing tool comes first. Write a new script only when it is smaller than the text it
+  spares you (read once, plus sent back if you would retype it), or when exactness matters.
+- Small content that needs judgment is read in context; a script for it costs more than it saves.
+- A one-off script stays in the scratch directory and is not committed.
+- A step done by hand a second time gets a script that is kept. One that every session repeats
+  belongs in a command of the tool that owns it.
