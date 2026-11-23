@@ -24,7 +24,8 @@ under a read-write directory, `/nix/store` and the asdf data dir read-only, the
 nix-daemon socket for untrusted nix users only, the generated `~/.tool-versions`,
 git over SSH and commit signing through git-ssh-broker, sandbox-proxy's
 registries and MCP servers, the DBus notification proxy, the CA bundle and
-read-only `.obsidian/` folders. Pods are `kiro-sandbox-<repo>-<folder>`, labelled
+read-only `.obsidian/` folders, and the [review-broker](./architecture.md#review-broker) (a
+tix ticket workspace's kiro session gets `TIX_REVIEW_BROKER_SOCKET` like Claude's). Pods are `kiro-sandbox-<repo>-<folder>`, labelled
 `kiro-sandbox.{repo,project,role}`; the launch log is
 `~/.local/state/kiro-sandbox.log`.
 

@@ -48,6 +48,7 @@ _: {
           export SANDBOX_CONFIG_RO_PATHS=${lib.escapeShellArg (lib.concatStringsSep ":" cfg.readOnlyPaths)}
           export KIRO_CLI=${cfg.package}
           ${shared.commonExports}
+          ${shared.reviewBrokerEnv}
           export DEV_TOOLS_BIN=${devToolsEnv}/bin
           export EXTRA_MCP_CONFIG=${lib.escapeShellArg extraMcpConfig}
           ${config.programs.agents.profileLib}

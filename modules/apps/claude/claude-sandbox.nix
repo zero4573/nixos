@@ -186,13 +186,16 @@ _: {
 
     rb = config.programs.reviewBroker;
     kiroLauncher = lib.attrByPath [ "programs" "kiroSandbox" "commands" "sandbox" ] null config;
-    reviewBrokerExports = lib.optionalString (rb.models != [ ] && kiroLauncher != null) ''
+    reviewBrokerEnv = lib.optionalString (rb.models != [ ]) ''
       export REVIEW_BROKER=${lib.getExe' rb.package "review-broker"}
-      export REVIEW_BROKER_KIRO=${lib.getExe' kiroLauncher "kiro"}
       export REVIEW_BROKER_MODELS=${lib.escapeShellArg (lib.concatStringsSep ":" rb.models)}
       export REVIEW_BROKER_EFFORT=${lib.escapeShellArg rb.effort}
       export REVIEW_BROKER_MAX_PARALLEL=${toString rb.maxParallel}
       export REVIEW_BROKER_TIMEOUT=${lib.escapeShellArg rb.timeout}
+    '';
+    reviewBrokerExports = lib.optionalString (rb.models != [ ] && kiroLauncher != null) ''
+      ${reviewBrokerEnv}
+      export REVIEW_BROKER_KIRO=${lib.getExe' kiroLauncher "kiro"}
     '';
 
     sandboxLauncher = name:
@@ -335,7 +338,7 @@ _: {
       readOnly = true;
       default = {
         script = ./claude-sandbox.sh;
-        inherit commonExports launcherInputs baseDevTools gitUpdate;
+        inherit commonExports reviewBrokerEnv launcherInputs baseDevTools gitUpdate;
       };
       description = "The sandbox launcher pieces kiro-sandbox reuses.";
     };

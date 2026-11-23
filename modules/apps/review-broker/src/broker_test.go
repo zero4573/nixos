@@ -142,7 +142,7 @@ func TestReviewRuns(t *testing.T) {
 		t.Errorf("cwd = %s", cwd)
 	}
 	env, _ := os.ReadFile(filepath.Join(f.calls, "env"))
-	for _, s := range []string{"SANDBOX_ADD_DIRS=" + f.vault, "SANDBOX_QUIET=1", "HOME=/h"} {
+	for _, s := range []string{"SANDBOX_ADD_DIRS=" + f.vault, "SANDBOX_QUIET=1", "SANDBOX_REVIEW_BROKER=0", "HOME=/h"} {
 		if !strings.Contains(string(env), s) {
 			t.Errorf("env misses %s", s)
 		}

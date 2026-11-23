@@ -82,11 +82,14 @@ RAM, so the slice fits any host.
 ## review-broker
 
 `review-broker` (`modules/apps/review-broker/`, package `.#review-broker`) gives
-Claude sessions deep reviews on kiro models of other families, without kiro's
-login or any host command in the Claude sandbox. It is hand-written on the Go
-standard library only. The launcher starts one per Claude session on the host
-when the project holds a tix `workspace.json` and kiro-sandbox is installed, and
-mounts its socket as `TIX_REVIEW_BROKER_SOCKET`.
+Claude and kiro sessions deep reviews on kiro models of other families, without
+kiro's login or any host command in the sandbox. It is hand-written on the Go
+standard library only. The launcher starts one per session on the host when the
+project holds a tix `workspace.json` (a Claude session also needs kiro-sandbox
+installed; a kiro session runs its own launcher, found by `SANDBOX_AS` on
+`PATH`), and mounts its socket as `TIX_REVIEW_BROKER_SOCKET`. The kiro run it
+starts gets `SANDBOX_REVIEW_BROKER=0`, so a review never starts a broker of its
+own.
 
 - `tix review kiro` sends one request: ticket, wave, repo slug, a range of two
   hex shas, one of `programs.reviewBroker.models`, and a brief.

@@ -1042,11 +1042,15 @@ fi
 
 review_mounts=()
 review_env_flags=()
-if [[ "$agent" == claude && -n "${REVIEW_BROKER:-}" && -n "${REVIEW_BROKER_KIRO:-}" \
+review_kiro="${REVIEW_BROKER_KIRO:-}"
+if [[ "$agent" == kiro && -z "$review_kiro" ]]; then
+  review_kiro="$(command -v "${SANDBOX_AS:-kiro}" || true)"
+fi
+if [[ "${SANDBOX_REVIEW_BROKER:-1}" != 0 && -n "${REVIEW_BROKER:-}" && -n "$review_kiro" \
       && -n "${REVIEW_BROKER_MODELS:-}" && -f "$project_root/workspace.json" ]]; then
   review_broker_dir="$(mktemp -d)"
   review_args=(serve --socket "$review_broker_dir/review.sock" --workspace "$project_root"
-    --kiro "$REVIEW_BROKER_KIRO" --effort "${REVIEW_BROKER_EFFORT:-high}"
+    --kiro "$review_kiro" --effort "${REVIEW_BROKER_EFFORT:-high}"
     --max-parallel "${REVIEW_BROKER_MAX_PARALLEL:-2}" --timeout "${REVIEW_BROKER_TIMEOUT:-45m}")
   IFS=':' read -ra review_models <<< "$REVIEW_BROKER_MODELS"
   for m in "${review_models[@]}"; do [[ -n "$m" ]] && review_args+=(--model "$m"); done
@@ -1062,7 +1066,7 @@ if [[ "$agent" == claude && -n "${REVIEW_BROKER:-}" && -n "${REVIEW_BROKER_KIRO:
     review_mounts+=(-v "$review_broker_dir/review.sock:$review_broker_dir/review.sock")
     review_env_flags+=(-e "TIX_REVIEW_BROKER_SOCKET=$review_broker_dir/review.sock")
   else
-    warn "review-broker didn't start (see $launch_log): deep reviews stay on Claude models"
+    warn "review-broker didn't start (see $launch_log): deep reviews stay on the session's own model family"
   fi
 fi
 

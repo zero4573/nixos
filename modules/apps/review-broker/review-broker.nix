@@ -24,10 +24,11 @@
         type = lib.types.listOf (lib.types.strMatching "[a-z0-9][a-z0-9.-]*");
         default = [ "gpt-5.6-sol" "glm-5" ];
         description = ''
-          The kiro models (`kiro-cli chat --list-models`) a Claude session may
-          ask for a deep review on, in order: each gets its own review file
+          The kiro models (`kiro-cli chat --list-models`) a Claude or kiro
+          session may ask for a deep review on, in order: each gets its own review file
           and finding numbers (100 for the first, 200 for the second, ...).
-          Pick families Claude Code can't run. Empty: no broker.
+          Pick families the session's own reviewer doesn't run (Claude's fable;
+          kiro's claude-fable-5.1). Empty: no broker.
         '';
       };
 

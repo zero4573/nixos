@@ -528,12 +528,26 @@ if [[ -n "${REVIEW_BROKER:-}" ]]; then
     ok "review-broker: not started outside a ticket workspace"
   fi
   new_home kiroreview
-  echo '{"id":"MAN-1","repos":[]}' > "$proj/workspace.json"
-  review_broker="$root/review-wrapper" review_kiro=/nix/store/fake-kiro/bin/kiro review_models=glm-5 sandbox_agent=kiro run_case kiroreview chat
-  if [[ -e "$root/out-kiroreview/review.args" ]]; then
-    fail "review-broker: started for a kiro session"
+  echo '{"id":"MAN-1","vault":"'"$home/vault"'","repos":[]}' > "$proj/workspace.json"
+  printf '#!%s\nexit 0\n' "$BASH" > "$stubs/kiro-review-stub"
+  chmod +x "$stubs/kiro-review-stub"
+  review_broker="$root/review-wrapper" review_models='gpt-5.6-sol:glm-5' sandbox_agent=kiro sandbox_as=kiro-review-stub \
+    run_case kiroreview chat
+  review_sock="$(grep -o 'TIX_REVIEW_BROKER_SOCKET=[^ ]*' "$root/out-kiroreview/run.args" | cut -d= -f2)"
+  if [[ -n "$review_sock" ]] && has_mount kiroreview "$review_sock:$review_sock" \
+     && tr '\n' ' ' < "$root/out-kiroreview/review.args" | grep -qF -- "--kiro $stubs/kiro-review-stub --effort high --max-parallel 2 --timeout 45m --model gpt-5.6-sol --model glm-5 "; then
+    ok "review-broker: a kiro session gets one too, running its own launcher"
   else
-    ok "review-broker: not started for a kiro session"
+    fail "review-broker: kiro session: $(tr '\n' ' ' < "$root/out-kiroreview/review.args" 2>&1)"
+  fi
+  new_home nestedreview
+  echo '{"id":"MAN-1","repos":[]}' > "$proj/workspace.json"
+  SANDBOX_REVIEW_BROKER=0 review_broker="$root/review-wrapper" review_models=glm-5 sandbox_agent=kiro sandbox_as=kiro-review-stub \
+    run_case nestedreview chat
+  if [[ -e "$root/out-nestedreview/review.args" ]]; then
+    fail "review-broker: started inside a review the broker itself launched"
+  else
+    ok "review-broker: not started inside a review the broker launched (SANDBOX_REVIEW_BROKER=0)"
   fi
 else
   echo "skip: review-broker cases (set REVIEW_BROKER to a review-broker binary)"

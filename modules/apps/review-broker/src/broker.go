@@ -366,6 +366,7 @@ func (b *broker) run(ctx context.Context, j job, emit func(string)) reply {
 	cmd.Env = append(append([]string{}, b.c.Env...),
 		"SANDBOX_ADD_DIRS="+strings.Join(b.c.AddDirs, ":"),
 		"SANDBOX_QUIET=1",
+		"SANDBOX_REVIEW_BROKER=0",
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	pr, pw := io.Pipe()

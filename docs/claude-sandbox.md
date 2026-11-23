@@ -328,7 +328,8 @@ flowchart TD
   control characters removed, symlinks ignored ([terminal-tools](./terminal-tools.md)).
 - **review-broker**: in a tix ticket workspace (a `workspace.json` in the
   project) a [review-broker](./architecture.md#review-broker) socket is mounted
-  as `TIX_REVIEW_BROKER_SOCKET`; kiro's login never enters this sandbox.
+  as `TIX_REVIEW_BROKER_SOCKET`; kiro's login never enters this sandbox. A kiro session gets the same socket
+  ([kiro-sandbox](./kiro-sandbox.md)).
 - **language servers**: `programs.claudeSandbox.lspServers` (by default gopls,
   typescript-language-server, jdtls, ruby-lsp, terraform-ls, bash-language-server,
   yaml-language-server, nixd, basedpyright and dart; none for SQL, HAML or ERB) become a
