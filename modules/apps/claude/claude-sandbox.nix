@@ -136,7 +136,7 @@ _: {
     baseDevTools = with pkgs; [
         git git-lfs
         coreutils findutils diffutils gnugrep gnused gawk patch less file
-        which tree ripgrep fd jq yq-go bc
+        which tree ripgrep fd jq yq-go gron ast-grep sqlite bc
         gnutar gzip bzip2 xz zstd zip unzip
         procps psmisc util-linux lsof strace
         curl wget iproute2 netcat-openbsd dnsutils rsync

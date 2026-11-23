@@ -24,7 +24,8 @@ Text you read and text you send both cost tokens. For a mechanical change use a 
 script or one tool call (`sed`, `jq`, a codemod, an API call) instead of reading the content
 and typing it back. Never read a whole page, issue or file to change part of it: read the
 part, or have a program make the change. Have commands print what you need (a count, the
-matching lines), not everything.
+matching lines), not everything. The sandbox also has `ast-grep` (structural search and
+rewrite of code), `gron` (JSON as greppable lines) and `sqlite3` (queries over CSV or JSON).
 
 Weigh it before building anything:
 - An existing tool comes first. Write a new script only when it is smaller than the text it
@@ -32,4 +33,5 @@ Weigh it before building anything:
 - Small content that needs judgment is read in context; a script for it costs more than it saves.
 - A one-off script stays in the scratch directory and is not committed.
 - A step done by hand a second time gets a script that is kept. One that every session repeats
-  belongs in a command of the tool that owns it.
+  belongs in a command of the tool that owns it (for tix: `tix improve add`, or
+  `tix improve seen <ID>` when `tix improve list` already has it).

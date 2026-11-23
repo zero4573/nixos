@@ -200,7 +200,7 @@ The dev tools (`devToolsEnv` in the module) are built from the host's nixpkgs an
 reached through the read-only store mount: git, git-lfs (its filters and
 `lfs.sshtransfer=never` set through `GIT_CONFIG_*`, since `~/.gitconfig` is the
 host's), coreutils and friends, ripgrep,
-fd, jq, yq, archive tools, process and network tools, make, shellcheck,
+fd, jq, yq, gron, ast-grep, sqlite3, archive tools, process and network tools, make, shellcheck,
 Jujutsu (`jj`, for tidying unpushed history in a scratch clone), the `nix` client
 and `programs.claudeSandbox.extraPackages`. The slim Debian image has little
 beyond coreutils, grep and sed, and these come before its `/usr/bin`, shadowing
