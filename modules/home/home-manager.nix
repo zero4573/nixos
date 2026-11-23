@@ -37,6 +37,7 @@
           self.homeModules.sandboxProxy
           self.homeModules.gitSshBroker
           self.homeModules.reviewBroker
+          self.homeModules.mcpRelay
           self.homeModules.aiSandboxSlice
           inputs.tix.homeModules.tix
           self.homeModules.tixSetup

@@ -326,6 +326,13 @@ proxy_mcp_config=""
 if [[ "$proxy_mcp" == 1 ]]; then
   network_flags+=(--network sandbox-mcp)
   proxy_mcp_config="$(sandbox-proxy sandbox-mcp-config)"
+  if [[ "$agent" == kiro && -n "${MCP_RELAY:-}" ]]; then
+    # kiro's v3 engine only connects to https or localhost MCP URLs: a loopback relay in the container reaches the proxy
+    mcp_relay_ports="$(jq -r '[.mcpServers[]?.url // empty | capture("^http://mcp-proxy:(?<p>[0-9]+)/").p] | unique | join(" ")' <<< "$proxy_mcp_config" 2>/dev/null || true)"
+    if [[ -n "$mcp_relay_ports" ]]; then
+      proxy_mcp_config="$(jq -c '.mcpServers |= with_entries(.value.url |= sub("^http://mcp-proxy:"; "http://127.0.0.1:"))' <<< "$proxy_mcp_config")"
+    fi
+  fi
   log "MCP servers from sandbox-proxy: $(jq -r '.mcpServers | keys | join(", ")' <<< "$proxy_mcp_config" 2>/dev/null)"
 fi
 
@@ -909,6 +916,13 @@ if [[ "$agent" == kiro && "$kiro_tty" == 1 ]] && { (( $# == 0 )) || [[ "$1" == c
 }
 exec "$@"'
   agent_cmd=(bash -c "$kiro_login_first" kiro-login "${agent_cmd[@]}")
+fi
+if [[ -n "${mcp_relay_ports:-}" ]]; then
+  # shellcheck disable=SC2016 # expanded by the container's bash
+  mcp_relay_start='for p in $MCP_RELAY_PORTS; do "$MCP_RELAY" "127.0.0.1:$p" "mcp-proxy:$p" & done
+exec "$@"'
+  agent_cmd=(env "MCP_RELAY=$MCP_RELAY" "MCP_RELAY_PORTS=$mcp_relay_ports" bash -c "$mcp_relay_start" mcp-relay "${agent_cmd[@]}")
+  log "kiro: MCP proxy through a loopback relay on port(s) $mcp_relay_ports"
 fi
 for d in "$project_root" "${rw_dirs[@]}"; do
   [[ -d "$d/.obsidian" && -z "${mount_mode[$d/.obsidian]:-}" ]] && protect_mounts+=(-v "$d/.obsidian:$d/.obsidian:ro")

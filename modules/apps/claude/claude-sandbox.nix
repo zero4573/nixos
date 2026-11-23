@@ -182,6 +182,7 @@ _: {
       export GIT_GLOBAL_CONFIG=${config.xdg.configFile."git/config".source}
       export CACERT_BUNDLE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
       export HERDR_BIN=${lib.getExe pkgs.herdr}
+      export MCP_RELAY=${lib.getExe config.programs.mcpRelay.package}
     '';
 
     rb = config.programs.reviewBroker;

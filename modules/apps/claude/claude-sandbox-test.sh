@@ -66,6 +66,8 @@ stub sandbox-proxy <<'STUB'
 [[ -n "${STUB_PROXY:-}" ]] || exit 1
 case "$1" in
   configured|start) exit 0 ;;
+  mcp-configured) [[ -n "${STUB_MCP:-}" ]] ;;
+  sandbox-mcp-config) echo '{"mcpServers":{"atlassian":{"type":"http","url":"http://mcp-proxy:8080/atlassian"}}}' ;;
   sandbox-maven-settings) echo '<settings/>' ;;
   sandbox-maven-repo-url) echo 'http://registry-proxy:7080/artifactory/java-virtual' ;;
   sandbox-gradle-init) echo 'allprojects {}' ;;
@@ -551,6 +553,28 @@ if [[ -n "${REVIEW_BROKER:-}" ]]; then
   fi
 else
   echo "skip: review-broker cases (set REVIEW_BROKER to a review-broker binary)"
+fi
+
+# kiro's v3 engine connects only to https or localhost MCP URLs: the proxy goes through a loopback relay
+new_home kiromcp
+mkdir -p "$home/.kiro/settings"
+STUB_PROXY=1 STUB_MCP=1 MCP_RELAY=/nix/store/fake-relay/bin/mcp-relay sandbox_agent=kiro run_case kiromcp chat
+if jq -e '.mcpServers.atlassian.url == "http://127.0.0.1:8080/atlassian"' "$root/out-kiromcp/kiro-settings.copy/mcp.json" > /dev/null 2>&1; then
+  ok "kiro: the MCP proxy URL is on loopback"
+else
+  fail "kiro: mcp.json: $(cat "$root/out-kiromcp/kiro-settings.copy/mcp.json" 2>&1)"
+fi
+if tr '\n' ' ' < "$root/out-kiromcp/run.args" | grep -qF -- "MCP_RELAY=/nix/store/fake-relay/bin/mcp-relay MCP_RELAY_PORTS=8080 bash -c"; then
+  ok "kiro: the container starts the relay before the agent"
+else
+  fail "kiro: relay: $(tr '\n' ' ' < "$root/out-kiromcp/run.args")"
+fi
+new_home claudemcp
+STUB_PROXY=1 STUB_MCP=1 MCP_RELAY=/nix/store/fake-relay/bin/mcp-relay run_case claudemcp
+if ! grep -q 'MCP_RELAY' "$root/out-claudemcp/run.args"; then
+  ok "claude: no relay, its MCP config is untouched"
+else
+  fail "claude: relay started: $(grep -c MCP_RELAY "$root/out-claudemcp/run.args")"
 fi
 
 home="$root/home-herdr"

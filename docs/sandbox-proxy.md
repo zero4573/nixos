@@ -121,7 +121,10 @@ encoded or unreadable bodies.
 - MCP servers: `sandbox-proxy mcp add <name> --url <url> --op-item <item>
   [--auth basic|bearer]` stores the server (no secrets) in
   `~/.config/sandbox-proxy/mcp-servers.json`. The mcp-proxy serves
-  `http://mcp-proxy:8080/<name>` and injects the `Authorization` header. The same
+  `http://mcp-proxy:8080/<name>` and injects the `Authorization` header. kiro's v3 engine
+  refuses an `http://` MCP URL that isn't localhost, so a kiro sandbox gets the same servers at
+  `http://127.0.0.1:8080/<name>` and starts mcp-relay (`modules/apps/sandbox-proxy/mcp-relay/`,
+  a TCP forwarder to `mcp-proxy:8080`) in the container before the agent. The same
   routes are published on host loopback (`host-mcp-config`) for host tools that
   talk to the servers without a model (`tix sync`); any local process can use
   them with the credentials the proxy injects.
