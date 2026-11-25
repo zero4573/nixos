@@ -106,6 +106,21 @@ by itself.
 - The 1Password SSH agent (`profiles/work.nix`) also needs "Use the SSH agent"
   enabled in the 1Password app (Settings > Developer) and the keys added there.
 
+## Fingerprint reader (`modules/hardware/framework.nix`)
+
+The Framework's Goodix reader (USB `27c6:609c`) runs on `fprintd` with stock libfprint. Enrolling is
+per user and lives in `/var/lib/fprint`, outside Nix: `fprintd-enroll` once, `fprintd-verify` to test.
+
+- **sudo and polkit** take a fingerprint first and fall back to the password: NixOS turns
+  `fprintAuth` on for every PAM service once `fprintd` is enabled. Polkit prompts are shown by
+  noctalia's agent (`shell.polkit_agent`), which is what 1Password's "Unlock using system
+  authentication" and the `op` CLI raise.
+- **The lock screen** reads the finger through noctalia itself (`lockscreen.fingerprint`, set when the
+  host has `fprintd`), beside the password field.
+- **SDDM and console login stay password-only** (`fprintAuth = false` on `sddm` and `login`): a
+  fingerprint login has no password to unlock the GNOME keyring with, and `pam_fprintd` in front of
+  a password field holds the password back until the reader times out.
+
 ## mouse-debounce (`modules/hardware/mouse-debounce/`)
 
 Fixes chatter from worn mouse switches: single clicks registering as double

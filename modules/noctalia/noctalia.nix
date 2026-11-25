@@ -68,6 +68,9 @@ _: {
         };
       };
 
+      shell.polkit_agent = true;
+      lockscreen.fingerprint = osConfig.services.fprintd.enable;
+
       plugins.enabled = [ "local/sysmon_extra" ];
 
       # noctalia's graphs scroll at the fastest poll interval

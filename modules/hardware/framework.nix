@@ -19,6 +19,10 @@ _: {
     zramSwap.enable = true;
 
     services.upower.enable = true;
+
+    services.fprintd.enable = true;
+    security.pam.services.login.fprintAuth = false;
+    security.pam.services.sddm.fprintAuth = false;
     networking.firewall.enable = true;
 
     # The ALC285 sometimes misses its jack-detect interrupt (headphones stay on the speaker), so poll the pin.
