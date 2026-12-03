@@ -101,6 +101,7 @@ bash modules/apps/claude/claude-sandbox-test.sh   # sandbox launcher (stubbed po
 bash modules/apps/claude/claude-sandbox-self-check-test.sh   # sandbox-self-check command
 bash modules/apps/asdf/asdf-gcroots-test.sh       # asdf GC roots (minimal PATH)
 bash modules/apps/agents/agents-test.sh           # agent profiles (agent-configure, agent, wrappers' AGENT)
+bash modules/apps/sandbox-proxy/sandbox-proxy-test.sh   # sandbox-proxy start (stubbed podman and op)
 shellcheck -s bash modules/apps/claude/*.sh modules/apps/asdf/*.sh
 nix build .#checks.x86_64-linux.claude-sandbox .#checks.x86_64-linux.asdf-gcroots
 nix build .#git-ssh-broker                         # runs the broker's Go tests (real git push + ssh-agent)

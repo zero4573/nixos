@@ -76,6 +76,10 @@ containers_current() {
   done
 }
 
+host_port_open() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
 ensure_op_signed_in() {
   if op whoami >/dev/null 2>&1; then
     return 0
@@ -675,6 +679,12 @@ start_mcp() {
   guard_config="$RUNTIME_DIR/mcp-guard.json"
   fp="$(fingerprint "$config" "$MCP_HOST_PORT" "$MCP_GUARD" "$(cat "$MCP_POLICIES")")"
   write_host_mcp_config
+  if [ -s "$guard_config" ] && containers_current "$fp" mcp-proxy; then
+    if ! host_port_open "$MCP_HOST_PORT"; then
+      echo "sandbox-proxy: the MCP proxy runs but 127.0.0.1:$MCP_HOST_PORT refuses connections; recreating it" >&2
+      FORCE_RECREATE=1
+    fi
+  fi
   if [ -s "$guard_config" ] && containers_current "$fp" mcp-proxy; then
     echo "sandbox-proxy: MCP proxy already running for: ${names[*]}"
     return 0
