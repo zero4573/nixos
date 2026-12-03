@@ -79,6 +79,14 @@ act inside the slice instead of the machine swapping, and `TasksMax` stops a for
 bomb from exhausting the user's PIDs. Memory limits are percentages of physical
 RAM, so the slice fits any host.
 
+Each claude-sandbox and kiro-sandbox pod also has its own hard cap: a quarter of
+physical RAM, with no swap on top (`SANDBOX_POD_MEMORY=16g` overrides it for one
+launch). The slice limits alone let one runaway process fill the slice up to
+`MemoryHigh`, where the kernel throttles every sandbox and reclaims without
+killing anything, until systemd-oomd kills a whole container and the agent
+session with it. With the pod cap the kernel OOM killer takes the largest
+process inside the offending pod; the agent and the other pods keep running.
+
 ## review-broker
 
 `review-broker` (`modules/apps/review-broker/`, package `.#review-broker`) gives

@@ -508,7 +508,8 @@ while read -r old_pod created; do
 done < <(podman pod ps --filter "label=$sandbox_name.project" --format '{{.Name}} {{.Created.Unix}}' 2>/dev/null || true)
 
 # podman honours aisandbox.slice only through the pod's cgroup parent, not the systemd-run scope
-cgroup_flags=(--cgroup-parent=aisandbox.slice)
+pod_memory="${SANDBOX_POD_MEMORY:-$(awk '/^MemTotal:/ { printf "%dk", $2 / 4 }' /proc/meminfo)}"
+cgroup_flags=(--cgroup-parent=aisandbox.slice --memory="$pod_memory" --memory-swap="$pod_memory")
 pod_name=""
 n=1
 log "podman: creating the pod"

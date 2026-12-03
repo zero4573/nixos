@@ -343,6 +343,7 @@ flowchart TD
   ruby-lsp runs on its own Ruby and writes a self-ignored `.ruby-lsp/`, and dart
   needs `flutter pub get` to have run. There is no SQL server because sqls needs
   a configured database.
-- **resource limits**: pod and containers run under `aisandbox.slice`.
+- **resource limits**: pod and containers run under `aisandbox.slice`, and each
+  pod is capped at a quarter of physical RAM (`SANDBOX_POD_MEMORY` overrides).
 - **pins**: the image (by digest) and claude-code (flake nixpkgs) are pinned; see
   [`UPDATES.md`](../UPDATES.md).
