@@ -132,7 +132,7 @@ func TestReviewRuns(t *testing.T) {
 	for _, s := range []string{"chat\n--no-interactive\n--trust-all-tools\n--agent\ntix-reviewer-deep\n--model\nglm-5\n--effort\nhigh\n",
 		"Follow the tix-wave-review skill exactly for ticket MAN-1, wave 2, repo acme-api.",
 		"- Ticket worktree: " + filepath.Join(f.ws, "acme-api"), "- Range: " + sha1 + ".." + sha2,
-		"Number your findings from 201 (W2-acme-api-M201", "never in the worktree", "shows the command you ran and the output it printed", "The lead's brief:\ncontract change in api/"} {
+		"Number your findings from 201 (W2-acme-api-M201", "Never open another review of this wave (" + filepath.Join(f.ticketDir, "reviews", "wave-2-acme-api") + "*.md", "never in the worktree", "shows the command you ran and the output it printed", "The lead's brief:\ncontract change in api/"} {
 		if !strings.Contains(string(args), s) {
 			t.Errorf("args miss %q:\n%s", s, args)
 		}

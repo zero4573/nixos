@@ -349,6 +349,7 @@ func (b *broker) prompt(j job) string {
 	fmt.Fprintf(&s, "- Ticket folder: %s\n", j.ticketDir)
 	fmt.Fprintf(&s, "- Number your findings from %d (W%d-%s-M%d, S%d, C%d...), so they don't collide with the other reviews of this wave.\n", j.base+1, r.Wave, r.Repo, j.base+1, j.base+1, j.base+1)
 	fmt.Fprintf(&s, "- Write the review to %s and nothing else. Never edit code, commit, push or change branches.\n", j.reviewFile)
+	fmt.Fprintf(&s, "- Never open another review of this wave (%s*.md, the file you write excepted): each family judges alone, and a finding copied from another review counts as agreement that isn't there. Earlier waves' reviews are yours to read.\n", filepath.Join(j.ticketDir, "reviews", fmt.Sprintf("wave-%d-%s", r.Wave, r.Repo)))
 	s.WriteString("- Run your experiments in a directory from mktemp -d, never in the worktree, and remove it when done.\n")
 	s.WriteString("- A must-fix shows the command you ran and the output it printed; a suspicion no run confirmed is a should-fix or goes under Dropped.\n")
 	if b := strings.TrimSpace(r.Brief); b != "" {
