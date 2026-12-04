@@ -843,7 +843,7 @@ if [[ "$agent" == claude ]]; then
     -v "$claude_home:$claude_home:rw"
     -v "$claude_json:$claude_json:rw"
   )
-  agent_env_flags=(-e CLAUDE_CODE_SANDBOXED=1)
+  agent_env_flags=(-e CLAUDE_CODE_SANDBOXED=1 -e CLAUDE_CODE_ENABLE_CFC=0 -e CLAUDE_CODE_DISABLE_CFC_PROMPT=1)
   [[ -n "${AGENT_HOME:-}" ]] && agent_env_flags+=(-e "CLAUDE_CONFIG_DIR=$claude_home")
 fi
 

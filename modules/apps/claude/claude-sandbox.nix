@@ -154,9 +154,17 @@ _: {
       paths = baseDevTools ++ [ selfCheck ] ++ cfg.extraPackages;
     };
 
-    extraMcpConfig = lib.optionalString (cfg.extraMcpServers != { })
+    browserMcpServers = lib.optionalAttrs cfg.browserMcp {
+      playwright = {
+        command = lib.getExe pkgs.playwright-mcp;
+        args = [ "--headless" "--output-dir" "/tmp/playwright-mcp" ];
+        env.FONTCONFIG_FILE = toString browserFonts;
+      };
+    };
+    sandboxMcpServers = browserMcpServers // cfg.extraMcpServers;
+    extraMcpConfig = lib.optionalString (sandboxMcpServers != { })
       (toString (pkgs.writeText "claude-sandbox-extra-mcp.json"
-        (builtins.toJSON { mcpServers = cfg.extraMcpServers; })));
+        (builtins.toJSON { mcpServers = sandboxMcpServers; })));
 
     managedSettings = pkgs.writeText "claude-sandbox-managed-settings.json"
       (builtins.toJSON {
@@ -256,6 +264,12 @@ _: {
       type = lib.types.listOf lib.types.package;
       default = [ ];
       description = "Packages whose bin/ is put on PATH inside claude-sandbox (reached through the read-only /nix/store mount).";
+    };
+
+    options.programs.claudeSandbox.browserMcp = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Give every claude-sandbox session the Playwright MCP server (`playwright`): a headless Chromium of the session's own, on the sandbox's network, with an in-memory profile.";
     };
 
     options.programs.claudeSandbox.extraMcpServers = lib.mkOption {

@@ -145,6 +145,15 @@ assert_mount() {
 assert_no_mount() {
   if has_mount "$1" "$2"; then fail "$3: unexpected mount '$2'"; else ok "$3"; fi
 }
+envs() {
+  awk '$0 == "-e" { getline; print }' "$root/out-$1/run.args"
+}
+assert_env() {
+  if envs "$1" | grep -qxF -- "$2"; then ok "$3"; else fail "$3: no env '$2' in:"$'\n'"$(envs "$1")"; fi
+}
+assert_no_env() {
+  if envs "$1" | grep -qxF -- "$2"; then fail "$3: unexpected env '$2'"; else ok "$3"; fi
+}
 
 new_home() {
   home="$root/home-$1"
@@ -159,6 +168,8 @@ SANDBOX_RO_PATHS="$home/ws" run_case parent --add-dir "$home/ws/sub"
 assert_mount parent "$home/ws:$home/ws:ro" "RO parent of an --add-dir is read-only"
 assert_mount parent "$home/ws/sub:$home/ws/sub:rw" "the --add-dir in it stays read-write"
 assert_mount parent "/var/tmp" "nested podman's build temp dir is a volume"
+assert_env parent "CLAUDE_CODE_ENABLE_CFC=0" "claude starts with the Chrome extension integration off"
+assert_env parent "CLAUDE_CODE_DISABLE_CFC_PROMPT=1" "claude is not told about /chrome"
 if mounts parent | grep -q '/\.m2/settings\.xml:'; then fail "maven settings without a registry"; else ok "no maven settings without a registry"; fi
 
 new_home maven
@@ -623,6 +634,7 @@ echo host-db > "$home/.local/share/kiro-cli/data.sqlite3"
 sandbox_agent=kiro extra_mcp="$root/kiro-extra-mcp.json" run_case kiro chat --add-dir /nope
 state="$home/.local/share/kiro-sandbox"
 assert_mount kiro "$state/kiro:$home/.kiro:rw" "kiro: ~/.kiro is the sandbox's own"
+assert_no_env kiro "CLAUDE_CODE_ENABLE_CFC=0" "kiro: no Claude Chrome switch"
 assert_mount kiro "$state/data:$home/.local/share/kiro-cli:rw" "kiro: the kiro-cli data dir is the sandbox's own"
 assert_mount kiro "$home/.kiro/agents:$home/.kiro/agents:ro" "kiro: host agents read-only"
 assert_mount kiro "$home/.kiro/skills:$home/.kiro/skills:ro" "kiro: host skills read-only"

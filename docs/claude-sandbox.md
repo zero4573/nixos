@@ -319,6 +319,17 @@ flowchart TD
   without their tokens. `programs.claudeSandbox.extraMcpServers` (stdio, none by
   default) and the proxy's servers go into one `--mcp-config` file (a store path),
   which claude merges with any `--mcp-config` of the caller.
+- **Browser over MCP**: every session has the Playwright MCP server
+  (`playwright`, tools `mcp__playwright__browser_*`; off with
+  `programs.claudeSandbox.browserMcp = false`). It drives the same headless
+  Chromium build as `pw-node`, on the sandbox's network (the session's localhost),
+  with a profile kept in memory, so nothing of the host's browser is reachable.
+  Snapshots and unnamed screenshots go to `/tmp/playwright-mcp` in the
+  container, a file with an explicit name to the session's directory. The
+  Chrome extension (`/chrome`, claude.ai/chrome) can't reach a container, so
+  the launcher turns that integration and its prompt off
+  (`CLAUDE_CODE_ENABLE_CFC=0`, `CLAUDE_CODE_DISABLE_CFC_PROMPT=1`); `claude-open`
+  keeps it.
 - **notifications**: xdg-dbus-proxy sits between the container and the session
   bus and allows only `org.freedesktop.Notifications`; only the filtered socket
   is mounted.
