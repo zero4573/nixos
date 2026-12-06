@@ -40,6 +40,11 @@ The home module writes `~/.config/herdr/config.toml` (read-only, Nix-owned):
   sandbox drive every pane), so it writes the tokens to a file in a directory
   mounted from the host, and the launcher, running in the herdr pane, reports
   them every 2s and clears them when the session ends.
+- **Questions row**: tix's host service (`tix main`) reports the pane token
+  `questions` (source `tix`) for each ticket session with questions queued for
+  you in the ticket's `relay.md`, e.g. `2 questions` in yellow, and clears it
+  when none is left. `tix main ask <ID>`, or saying so in the session, has the
+  session ask them all at once.
 - **kiro usage rows**: kiro has no status line command, so for sandboxed kiro
   sessions the launcher reads what kiro-cli's v3 engine records in the
   sandbox's `~/.kiro` (a host directory,
