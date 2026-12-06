@@ -95,8 +95,12 @@ goes: a login key reaches every host that accepts it, and can be forwarded on
 from there with `ssh -A`. Keep these keys scoped to dev hosts and out of
 `signingKeys` and off your git hosts. With login keys the launcher mounts
 `~/.ssh/known_hosts` read-only, so a host you haven't connected to from the
-host machine fails verification until you do. Your `~/.ssh/config` isn't
-mounted: name the user and host on the command line.
+host machine fails verification until you do. The sandbox runs as root with
+home `/root`, and `ssh` takes its home from the passwd entry, not `$HOME`, so
+the launcher mounts a generated `/etc/ssh/ssh_config` that points
+`UserKnownHostsFile` at that mount and sets `User` to your host user name.
+Your `~/.ssh/config` isn't mounted: a host alias or another user goes on the
+command line (`ssh other@host`).
 
 ## Residual risk
 

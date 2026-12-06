@@ -44,6 +44,9 @@ if [[ "$1" == run ]]; then
     if [[ "$prev" == -v && "$a" == *:*/.kiro/settings:rw ]]; then
       cp -r "${a%%:*}" "$STUB_OUT/kiro-settings.copy"
     fi
+    if [[ "$prev" == -v && "$a" == *:/etc/ssh/ssh_config:ro ]]; then
+      cp "${a%%:*}" "$STUB_OUT/ssh_config.copy"
+    fi
     prev="$a"
   done
 fi
@@ -443,6 +446,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   assert_mount broker "$home/.ssh/allowed_signers:$home/.ssh/allowed_signers:ro" "broker: allowed signers mounted read-only"
   assert_no_mount broker "$home/.ssh/missing.pub:$home/.ssh/missing.pub:ro" "broker: a missing key is skipped"
   assert_no_mount broker "$home/.ssh/known_hosts:$home/.ssh/known_hosts:ro" "broker: no known_hosts without login keys"
+  if mounts broker | grep -q ':/etc/ssh/ssh_config:ro$'; then fail "broker: an ssh config without login keys"; else ok "broker: no ssh config without login keys"; fi
   if gitenv broker | grep -qx "GIT_SSH_COMMAND=$GIT_SSH_BROKER client" && gitenv broker | grep -qx 'GIT_SSH_VARIANT=ssh' \
     && gitenv broker | grep -qE '^SSH_AUTH_SOCK=.*/agent\.sock$'; then
     ok "broker: GIT_SSH_COMMAND and SSH_AUTH_SOCK point at the broker"
@@ -509,6 +513,12 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   fi
   assert_mount loginonly "$login_key:$login_key:ro" "broker: login key mounted read-only"
   assert_mount loginonly "$home/.ssh/known_hosts:$home/.ssh/known_hosts:ro" "broker: known_hosts mounted read-only with login keys"
+  if grep -qxF "  UserKnownHostsFile $home/.ssh/known_hosts" "$root/out-loginonly/ssh_config.copy" 2>/dev/null \
+    && grep -qxF "  User $(id -un)" "$root/out-loginonly/ssh_config.copy"; then
+    ok "broker: the sandbox's ssh is pointed at the mounted known_hosts and the host's user"
+  else
+    fail "broker: no /etc/ssh/ssh_config naming known_hosts and the user: $(cat "$root/out-loginonly/ssh_config.copy" 2>&1)"
+  fi
 else
   echo "skip: broker cases (set GIT_SSH_BROKER to a git-ssh-broker binary; needs ssh-agent, ssh-keygen)"
 fi
