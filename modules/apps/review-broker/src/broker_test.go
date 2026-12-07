@@ -154,6 +154,72 @@ func TestReviewRuns(t *testing.T) {
 	}
 }
 
+func contractReview(f fixture, t *testing.T, over map[string]any) map[string]any {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(f.ticketDir, "contracts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.ticketDir, "contracts", "apply-result-v3.md"), "# apply result\n")
+	r := review(map[string]any{"contract": "apply-result-v3"})
+	delete(r, "range")
+	for k, v := range over {
+		r[k] = v
+	}
+	return r
+}
+
+func TestContractReviewRuns(t *testing.T) {
+	f, b := setup(t, writesReview)
+	rs := call(t, b, contractReview(f, t, nil))
+	want := filepath.Join(f.ticketDir, "reviews", "wave-2-contract-apply-result-v3-glm-5.md")
+	if r := last(rs); r.Status != "ok" || r.ReviewFile != want {
+		t.Fatalf("reply = %+v", rs)
+	}
+	args, _ := os.ReadFile(filepath.Join(f.calls, "args"))
+	for _, s := range []string{
+		"reviewing a contract of ticket MAN-1 before wave 2 builds it",
+		"- Contract: " + filepath.Join(f.ticketDir, "contracts", "apply-result-v3.md"),
+		"No code implements this contract yet",
+		"is never a finding",
+		"- Ticket worktree: " + filepath.Join(f.ws, "acme-api"),
+		"Number your findings from 201 (W2-contract-M201",
+		"Never open another review of this contract (" + filepath.Join(f.ticketDir, "reviews", "wave-2-contract-apply-result-v3") + "*.md",
+		"The lead's brief:\ncontract change in api/"} {
+		if !strings.Contains(string(args), s) {
+			t.Errorf("args miss %q:\n%s", s, args)
+		}
+	}
+	for _, s := range []string{"- Range:", "Follow the tix-wave-review skill exactly for ticket"} {
+		if strings.Contains(string(args), s) {
+			t.Errorf("a contract prompt has %q:\n%s", s, args)
+		}
+	}
+}
+
+func TestContractRefused(t *testing.T) {
+	f, b := setup(t, writesReview)
+	outside := filepath.Join(f.vault, "outside.md")
+	write(t, outside, "x")
+	cases := map[string]map[string]any{
+		"range and contract": contractReview(f, t, map[string]any{"range": sha1 + ".." + sha2}),
+		"neither":            contractReview(f, t, map[string]any{"contract": ""}),
+		"no such contract":   contractReview(f, t, map[string]any{"contract": "other-v1"}),
+		"path in contract":   contractReview(f, t, map[string]any{"contract": "../MAN-1"}),
+		"contract symlink":   contractReview(f, t, map[string]any{"contract": "linked"}),
+	}
+	if err := os.Symlink(outside, filepath.Join(f.ticketDir, "contracts", "linked.md")); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range cases {
+		if r := last(call(t, b, req)); r.Status != "refused" {
+			t.Errorf("%s: reply = %+v", name, r)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.calls, "args")); err == nil {
+		t.Error("a refused request ran kiro")
+	}
+}
+
 func TestModels(t *testing.T) {
 	_, b := setup(t, "")
 	if r := last(call(t, b, map[string]any{"op": "models"})); r.Status != "ok" || strings.Join(r.Models, ",") != "gpt-5.6-sol,glm-5" {

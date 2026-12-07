@@ -144,13 +144,14 @@ func (b *broker) serve(ctx context.Context, ln net.Listener) {
 }
 
 type request struct {
-	Op     string `json:"op"`
-	Ticket string `json:"ticket"`
-	Wave   int    `json:"wave"`
-	Repo   string `json:"repo"`
-	Range  string `json:"range"`
-	Model  string `json:"model"`
-	Brief  string `json:"brief"`
+	Op       string `json:"op"`
+	Ticket   string `json:"ticket"`
+	Wave     int    `json:"wave"`
+	Repo     string `json:"repo"`
+	Range    string `json:"range"`
+	Contract string `json:"contract"`
+	Model    string `json:"model"`
+	Brief    string `json:"brief"`
 }
 
 type reply struct {
@@ -162,11 +163,12 @@ type reply struct {
 }
 
 var (
-	ticketRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
-	slugRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
-	rangeRe  = regexp.MustCompile(`^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$`)
-	modelRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
-	limitRe  = regexp.MustCompile(`(?i)usage limit|limit reached|quota|out of credits|insufficient credits|credit limit|monthly limit|rate limit|throttl|too many requests`)
+	ticketRe   = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+	slugRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
+	rangeRe    = regexp.MustCompile(`^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$`)
+	contractRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,99}$`)
+	modelRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+	limitRe    = regexp.MustCompile(`(?i)usage limit|limit reached|quota|out of credits|insufficient credits|credit limit|monthly limit|rate limit|throttl|too many requests`)
 )
 
 func (b *broker) handle(ctx context.Context, conn net.Conn) {
@@ -240,6 +242,7 @@ type job struct {
 	req        request
 	ticketDir  string
 	reviewFile string
+	contract   string
 	base       int
 	prompt     string
 }
@@ -263,8 +266,12 @@ func (b *broker) check(req request) (job, error) {
 		return j, errors.New("wave: 1 to 9999")
 	case !slugRe.MatchString(req.Repo):
 		return j, errors.New("repo: not a repo slug")
-	case !rangeRe.MatchString(req.Range):
+	case (req.Range == "") == (req.Contract == ""):
+		return j, errors.New("one of range (a wave's code) or contract (a contract before its code)")
+	case req.Range != "" && !rangeRe.MatchString(req.Range):
 		return j, errors.New("range: <sha>..<sha>, 7 to 40 hex digits each")
+	case req.Contract != "" && !contractRe.MatchString(req.Contract):
+		return j, errors.New("contract: the name of a file in the ticket's contracts/, without .md")
 	case len(req.Brief) > maxBrief || !utf8.ValidString(req.Brief) || strings.ContainsRune(req.Brief, 0):
 		return j, fmt.Errorf("brief: UTF-8 text up to %d bytes", maxBrief)
 	}
@@ -313,8 +320,23 @@ func (b *broker) check(req request) (job, error) {
 			return j, fmt.Errorf("ticket folder: %w", err)
 		}
 	}
-	j.reviewFile = filepath.Join(j.ticketDir, "reviews", fmt.Sprintf("wave-%d-%s-%s.md", req.Wave, req.Repo, req.Model))
-	j.prompt = b.prompt(j)
+	subject := req.Repo
+	if req.Contract != "" {
+		if err := plainDir(filepath.Join(j.ticketDir, "contracts")); err != nil {
+			return j, fmt.Errorf("contracts folder: %w", err)
+		}
+		j.contract = filepath.Join(j.ticketDir, "contracts", req.Contract+".md")
+		if st, err := os.Lstat(j.contract); err != nil || !st.Mode().IsRegular() {
+			return j, fmt.Errorf("contract %s: no plain file %s", req.Contract, j.contract)
+		}
+		subject = "contract-" + req.Contract
+	}
+	j.reviewFile = filepath.Join(j.ticketDir, "reviews", fmt.Sprintf("wave-%d-%s-%s.md", req.Wave, subject, req.Model))
+	if j.contract != "" {
+		j.prompt = b.contractPrompt(j)
+	} else {
+		j.prompt = b.prompt(j)
+	}
 	return j, nil
 }
 
@@ -352,6 +374,27 @@ func (b *broker) prompt(j job) string {
 	fmt.Fprintf(&s, "- Never open another review of this wave (%s*.md, the file you write excepted): each family judges alone, and a finding copied from another review counts as agreement that isn't there. Earlier waves' reviews are yours to read.\n", filepath.Join(j.ticketDir, "reviews", fmt.Sprintf("wave-%d-%s", r.Wave, r.Repo)))
 	s.WriteString("- Run your experiments in a directory from mktemp -d, never in the worktree, and remove it when done.\n")
 	s.WriteString("- A must-fix shows the command you ran and the output it printed; a suspicion no run confirmed is a should-fix or goes under Dropped.\n")
+	if b := strings.TrimSpace(r.Brief); b != "" {
+		fmt.Fprintf(&s, "\nThe lead's brief:\n%s\n", b)
+	}
+	return s.String()
+}
+
+func (b *broker) contractPrompt(j job) string {
+	r := j.req
+	var s strings.Builder
+	fmt.Fprintf(&s, "You are tix-reviewer-deep on %s, reviewing a contract of ticket %s before wave %d builds it: one of several model families reviewing it, so judge independently.\n", r.Model, r.Ticket, r.Wave)
+	fmt.Fprintf(&s, "- Contract: %s\n", j.contract)
+	s.WriteString("- No code implements this contract yet: the worktree holds the code as it is before the tasks that will build it. That the code does not do what the contract says is never a finding.\n")
+	s.WriteString("- Review the contract itself: a shape that is missing, ambiguous or contradicts another section, a state, failure or crash point it leaves undecided, a claim the existing code or its callers make impossible, a security or data-loss gap in the design. Read the existing code only to test the contract against it.\n")
+	fmt.Fprintf(&s, "- Ticket worktree: %s\n", filepath.Join(b.c.Workspace, r.Repo))
+	fmt.Fprintf(&s, "- Ticket folder: %s\n", j.ticketDir)
+	s.WriteString("- Use the review file format, the caps and the must-fix bar of the tix-wave-review skill; its steps that need a commit range do not apply.\n")
+	fmt.Fprintf(&s, "- Number your findings from %d (W%d-contract-M%d, S%d, C%d...), so they don't collide with the other reviews of this contract.\n", j.base+1, r.Wave, j.base+1, j.base+1, j.base+1)
+	fmt.Fprintf(&s, "- Write the review to %s and nothing else. Never edit the contract or code, commit, push or change branches.\n", j.reviewFile)
+	fmt.Fprintf(&s, "- Never open another review of this contract (%s*.md, the file you write excepted): each family judges alone, and a finding copied from another review counts as agreement that isn't there. Earlier waves' reviews are yours to read.\n", filepath.Join(j.ticketDir, "reviews", fmt.Sprintf("wave-%d-contract-%s", r.Wave, r.Contract)))
+	s.WriteString("- Run your experiments in a directory from mktemp -d, never in the worktree, and remove it when done.\n")
+	s.WriteString("- A must-fix names the contract section and, where it rests on existing code, the file and line, or the command you ran and the output it printed; a suspicion you could not ground is a should-fix or goes under Dropped.\n")
 	if b := strings.TrimSpace(r.Brief); b != "" {
 		fmt.Fprintf(&s, "\nThe lead's brief:\n%s\n", b)
 	}
