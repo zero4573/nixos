@@ -22,6 +22,7 @@ review-broker, because their socket cases need them. The `agents` check runs
 ```sh
 bash modules/apps/claude/claude-sandbox-test.sh   # launcher with a stubbed podman: asserts the mount list
 bash modules/apps/asdf/asdf-gcroots-test.sh       # GC roots, run with a minimal PATH
+bash modules/desktop/networking/split-tunnel/split-tunnel-test.sh   # split tunnels, with ip, nft, resolvectl and systemctl stubbed
 shellcheck -s bash modules/apps/claude/*.sh modules/apps/asdf/*.sh
 nix build .#checks.x86_64-linux.claude-sandbox .#checks.x86_64-linux.asdf-gcroots
 ```

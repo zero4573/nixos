@@ -27,6 +27,7 @@ hosts/<host>/{default,settings,disko}.nix   per-host nixosConfigurations + hostC
 profiles/{desktop,work,personal,vm-guest}.nix   composition layer over modules/
 modules/desktop/{audio,bluetooth,fonts,graphics,portals}.nix
 modules/desktop/networking/     networking.nix + DoH prompt/dispatch/wait scripts
+modules/desktop/networking/split-tunnel/   split tunnels by domain: `split-tunnel add <name> --connection <NM connection> --dns <IPv4> <domain>...` on the machine (tunnels live in /etc/split-tunnel, none in Nix); dnsmasq on 127.0.0.2 fills an nft set from DNS answers, marked packets leave through the connection; flake check `split-tunnel` (`bash modules/desktop/networking/split-tunnel/split-tunnel-test.sh`)
 modules/apps/*.nix              single-file apps (browsers, terminals, dev, containers, ...)
 modules/apps/claude/            claude-code (settings, hooks, skills/, agents/; every Claude home gets `user-CLAUDE.md` as its CLAUDE.md (no comments, no attribution trailers, commands over reading and retyping to save tokens), `attribution` empty, `autoCompactWindow` 200000, and a PostToolUse `tix hook comment-check --anywhere`, so the locked tix must have that flag), claude-sandbox: `claude` sandboxed by default, `claude-open` plain (+ setup scripts; every session gets the `lspServers` plugin for the LSP tool, sandboxed ones also `extraMcpServers`)
                                  flake check `claude-sandbox` (`claude-sandbox-check.nix`): shellcheck + `claude-sandbox-test.sh` (stubbed launch, asserts the mount list) and `claude-sandbox-self-check-test.sh`; run the test directly with `bash modules/apps/claude/claude-sandbox-test.sh` (its git-ssh-broker cases run when `GIT_SSH_BROKER` points at a broker binary)
@@ -100,6 +101,7 @@ TIX_LOCAL=../andy-tix ./nixos-rebuild.sh <host>   # tix from a local checkout (t
 bash modules/apps/claude/claude-sandbox-test.sh   # sandbox launcher (stubbed podman)
 bash modules/apps/claude/claude-sandbox-self-check-test.sh   # sandbox-self-check command
 bash modules/apps/asdf/asdf-gcroots-test.sh       # asdf GC roots (minimal PATH)
+bash modules/desktop/networking/split-tunnel/split-tunnel-test.sh   # split tunnels (stubbed ip, nft, resolvectl, systemctl)
 bash modules/apps/agents/agents-test.sh           # agent profiles (agent-configure, agent, wrappers' AGENT)
 bash modules/apps/sandbox-proxy/sandbox-proxy-test.sh   # sandbox-proxy start (stubbed podman and op)
 shellcheck -s bash modules/apps/claude/*.sh modules/apps/asdf/*.sh

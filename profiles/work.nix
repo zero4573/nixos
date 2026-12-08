@@ -10,6 +10,7 @@
       self.nixosModules.zscaler
       self.nixosModules.beyondtrust
       self.nixosModules.sophos
+      self.nixosModules.splitTunnel
 
       self.nixosModules.onepassword
     ];

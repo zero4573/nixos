@@ -138,4 +138,5 @@ here, on top of the sandboxed `claude` (`modules/apps/claude/claude-sandbox.nix`
 - [terminal-tools](./docs/terminal-tools.md): herdr and ttt, and how the ttt plugin is linked
 - [asdf-gcroots](./docs/asdf-gcroots.md): why and how asdf installs are rooted against garbage collection
 - [Desktop and hardware](./docs/desktop.md): host defaults, DNS/DoH, niri, Bluetooth, noctalia, mouse-debounce, Sophos
+- [split-tunnel](./docs/split-tunnel.md): sending chosen domains through a VPN connection, set up per machine with `split-tunnel add`
 - [Building and checking](./docs/building-and-checking.md): evaluation, builds, script checks
