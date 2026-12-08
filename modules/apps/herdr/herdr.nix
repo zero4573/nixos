@@ -41,6 +41,7 @@
           ]
           [ { token = "$reset"; dim = true; } ]
           [ { token = "$questions"; fg = "#e5c07b"; bold = true; } ]
+          [ { token = "$actions"; fg = "#56b6c2"; bold = true; } ]
         ];
         ui.sidebar.agents.rows_by_agent.kiro = [
           [ "state_icon" "machine" "workspace" "tab" ]
@@ -53,6 +54,7 @@
           [ { token = "$credits"; dim = true; } ]
           [ { token = "$usage_error"; fg = "#e06c75"; bold = true; } ]
           [ { token = "$questions"; fg = "#e5c07b"; bold = true; } ]
+          [ { token = "$actions"; fg = "#56b6c2"; bold = true; } ]
         ];
       };
 
