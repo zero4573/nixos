@@ -744,6 +744,23 @@ for p in "${git_dirs[@]}"; do
   done
 done
 
+if [[ -n "${GIT_SSH_BROKER:-}" && ${#push_owners[@]} -gt 0 && $(( ${#git_dirs[@]} + ${#git_files[@]} )) -gt 0 ]]; then
+  foreign_remotes="$("$GIT_SSH_BROKER" check-remotes --push-owners "$tmp_dir/push-owners" "${git_dirs[@]}" "${git_files[@]}" 2>/dev/null || true)"
+  if [[ -n "$foreign_remotes" ]]; then
+    foreign_summary=""
+    while IFS=$'\t' read -r repo remote url; do
+      warn "git remote outside the push owners: $repo: $remote -> $url (remove it, or sandbox-proxy push-owner add its owner)"
+      foreign_summary+="$repo: $remote -> $url"$'\n'
+    done <<< "$foreign_remotes"
+    if command -v notify-send >/dev/null 2>&1; then
+      notify-send -u critical -t 0 -a "${SANDBOX_AS:-claude-sandbox}" \
+        "Git remote outside the push owners" \
+        "${foreign_summary}Remove it (git remote remove) if you did not add it, or allow its owner: sandbox-proxy push-owner add git@<host>:<owner>" \
+        >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
 for f in "${path_args[@]}" "${mcp_args[@]}"; do
   [[ -n "$f" && "$f" != \{* ]] || continue
   [[ "$f" == /* ]] || f="$PWD/$f"

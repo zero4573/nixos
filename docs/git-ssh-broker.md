@@ -65,83 +65,48 @@ address outside them (`remoteAddresses`): `git remote add`, `git remote
 set-url`, `jj git remote add|set-url`, a `remote.<name>.url` or `pushurl`
 config value, a `url.<base>.insteadOf` rewrite, and `git push <address>` or
 `--repo`. An address built from a variable or a substitution is refused too,
-since it can't be checked. A local path or `file://` remote is allowed (it
-leaves the machine through no push), as is every command that names a remote
-by its name. The hook is a guard that makes Claude stop and ask, not the lock:
-a session can still write `.git/config` by hand, and the broker then refuses
-the push.
+since it can't be checked. A local path or `file://` remote may be added (it
+is fetched from), but never pushed to: a push goes over ssh to a push owner or
+is refused.
 
-### Push checks
+A push that names a remote, or none, is resolved before it runs (`checkPush`):
+the hook finds the repository from the call's working directory, a `cd`
+earlier in the command and `git -C` (`jj -R`), and asks git for the push URLs
+(`git remote get-url --push --all`, so `pushurl` and `insteadOf` rewrites are
+applied) of the named remote, or of every remote when none is named. `origin`
+is resolved like any other name. One URL outside the push owners, or not ssh,
+refuses the push; so does a named remote the repository does not have at that
+moment (a command that writes the remote and pushes in one line), and a
+directory built from a variable. `jj git push` is resolved the same way, in a
+jj repository without `.git` through `.jj/repo/store`. A directory that is no
+repository is let through: git fails there itself.
 
-`pushFilter` holds back `git-receive-pack`'s ref-update commands (up to the
-first flush), checks each, and only then lets them through. A push is refused
-as a whole if any update (`checkUpdate`):
+The hook is a guard that makes Claude stop and ask, not the lock: a push
+started by a script file or by another tool is not seen, and nothing stops a
+push over HTTPS to a server that accepts anyone but the container's network.
 
-- deletes a branch or tag (including a `:branch` refspec),
-- moves a tag,
-- is not a fast-forward (`--force`, `--force-with-lease`, `+refspec`),
+### Foreign remotes at launch
 
-except a rewrite of a `rewritableBranches` branch whose old commit is in the
-client's repo and where every dropped commit (`git rev-list old ^new`) has an
-`identityEmails` address as both author and committer (case-insensitive). That
-lets an agent rebase its own ticket branch after a conflict; everything else
-stays a manual step on the host. With no emails no rewrite is allowed.
-Unknown commands and push certificates are refused rather than passed
-unchecked. On a refusal the ssh process is killed: nothing reached the remote,
-and `receive-pack` stops waiting for input.
-
-- Branch globs are `path.Match` over the name after `refs/heads/`: `*` and `?`
-  never cross `/`, so `feature/*` matches `feature/x` but not `feature/x/y`.
-- `--force` and `--force-with-lease` are the same push on the wire (the lease is
-  compared atomically on the remote), so the broker can't check a lease.
-- The client's repository is never used as a git dir: its config, hooks,
-  replace refs and grafts could lie or run code on the host. A throwaway bare
-  repo reads only its object store (`objectStore`), with
-  `GIT_NO_REPLACE_OBJECTS`, `GIT_NO_LAZY_FETCH`, no global or system config and
-  `core.commitGraph=false` (commit-graph files hold parents too).
-- git doesn't re-hash objects it reads, so a forged object could lie about
-  parents and authors. `verify` copies every commit reachable from old and new
-  through `pack-objects | index-pack` (naming each by its content hash) into a
-  broker-owned repo and answers from it alone; a forged commit is missing there
-  and the push is refused.
-
-## Agent socket
-
-The sandbox's `SSH_AUTH_SOCK` is a filtering ssh-agent in front of the host's
-(`signingAgent`). It lists only `signingKeys` and signs only SSHSIG blobs in the
-`git` namespace (what `ssh-keygen -Y sign -n git` sends). An SSH login's sign
-request starts with a session id, never the SSHSIG magic, so logins are refused,
-as is every other agent request.
-
-### Login keys
-
-Login keys (`--login-key`) are listed too and signed for without any check, so
-the sandbox's own `ssh` can log in with them (to dev environments, without a
-password). They live outside Nix, in `~/.config/sandbox-proxy/ssh-login-keys.json`
-(public keys only), managed with `sandbox-proxy ssh-login add <name> --file
-<key.pub>` or `--op-item <1Password SSH key item>` (its `public key` field),
-`remove` and `list`; each launch writes them to its temp dir with
-`sandbox-proxy sandbox-ssh-login-keys` and passes them to the broker.
-`SANDBOX_LOGIN_KEYS` (colon-separated `.pub` paths) replaces that list for one
-launch. The
-agent only sees a session id, not the host, so it can't limit where a login
-goes: a login key reaches every host that accepts it, and can be forwarded on
-from there with `ssh -A`. Keep these keys scoped to dev hosts and out of
-`signingKeys` and off your git hosts. With login keys the launcher mounts
-`~/.ssh/known_hosts` read-only, so a host you haven't connected to from the
-host machine fails verification until you do. The sandbox runs as root with
-home `/root`, and `ssh` takes its home from the passwd entry, not `$HOME`, so
-the launcher mounts a generated `/etc/ssh/ssh_config` that points
-`UserKnownHostsFile` at that mount and sets `User` to your host user name.
-Your `~/.ssh/config` isn't mounted: a host alias or another user goes on the
-command line (`ssh other@host`).
+`git-ssh-broker check-remotes --push-owners <file> <.git>...` prints, one per
+line and tab-separated, the repository, remote and URL of every push target
+outside the push owners or not ssh, read from each repository's own config
+file (`git config --file`, so nothing of the repository is run and a worktree's
+`.git` file is followed to the main config). A `url.<base>.insteadOf` rewrite
+to such a place is listed as `(URL rewrite)`. The launcher runs it on the host
+over every git directory it mounts read-write, when push owners are set: each
+line is a launch warning, and together they are one critical desktop
+notification that does not expire (`notify-send -u critical -t 0`). The launch
+goes on: it is detection of a remote planted earlier (or by Kiro, which has no
+hook), not a block. Remove the remote, or allow its owner with
+`sandbox-proxy push-owner add`.
 
 ## Residual risk
 
 Anything in a sandbox can push (non-force, or rewriting your own commits on a
 rewritable branch) to any repo of a push owner your keys reach, and sign
 commits as you. HTTPS remotes don't pass the broker: the sandboxes get no git
-HTTPS credentials, and only the Claude hook refuses such a remote. With
+HTTPS credentials, and only the Claude hook refuses such a remote or push;
+an HTTPS server that accepts anyone is stopped by nothing in a Kiro session. With
 login keys it can also log in to, and run anything on, every host those keys
 open.
 1Password still asks to approve the broker's use of the keys.

@@ -233,7 +233,11 @@ sockets mounted in. Neither a host SSH key nor the host agent is ever reachable.
 - A push only goes to a push owner (`git@<host>:<owner>`), kept on the host with
   `sandbox-proxy push-owner add|remove|list`, not in Nix; with none, no session
   can push. In Claude sessions a managed `PreToolUse` hook also refuses adding
-  a remote, or pushing to an address, outside them.
+  a remote, or pushing to an address, outside them, resolves the remotes of
+  every `git push` and `jj git push` first, and refuses any push that is not
+  ssh. At launch, a remote of a mounted repository that pushes outside the
+  push owners is a warning and a critical desktop notification that does not
+  expire (`git-ssh-broker check-remotes`); the launch goes on.
 - The agent socket (`SSH_AUTH_SOCK`) signs git signatures only, with
   `SANDBOX_SIGNING_KEYS` (public halves mounted read-only), through the host's
   `SSH_AUTH_SOCK` or `GIT_SSH_BROKER_UPSTREAM_AGENT`. `~/.ssh/allowed_signers` is

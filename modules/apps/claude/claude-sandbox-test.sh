@@ -84,6 +84,9 @@ case "$1" in
 esac
 STUB
 echo 'exit 0' | stub git-update
+stub notify-send <<'STUB'
+printf '%s\n' "$@" > "$STUB_OUT/notify.args"
+STUB
 stub sqlite3 <<'STUB'
 printf '%s\n' "$*" >> "$STUB_OUT/sqlite3.calls"
 if [[ "${2:-}" == ".backup '"*"'" ]]; then
@@ -441,7 +444,6 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   for _ in $(seq 1 50); do [[ -S "$root/agent.sock" ]] && break; sleep 0.1; done
   git_ssh_broker="$GIT_SSH_BROKER" SSH_AUTH_SOCK="$root/agent.sock" SANDBOX_SIGNING_KEYS="$home/.ssh/work.pub:$home/.ssh/missing.pub" \
     run_case broker
-  kill "$agent_pid" 2>/dev/null || true
   if mounts broker | grep -qE '/git\.sock:.*/git\.sock$'; then ok "broker: git socket mounted"; else fail "broker: no git socket mount: $(mounts broker)"; fi
   if mounts broker | grep -qE '/agent\.sock:.*/agent\.sock$'; then ok "broker: agent socket mounted"; else fail "broker: no agent socket mount: $(mounts broker)"; fi
   assert_mount broker "$home/.ssh/work.pub:$home/.ssh/work.pub:ro" "broker: signing key mounted read-only"
@@ -474,7 +476,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   if mounts broker | grep -q '\.1password\|/run/user'; then fail "broker: a host agent is mounted: $(mounts broker)"; else ok "broker: no host agent mounted"; fi
 
   # shellcheck disable=SC2016 # the wrapper's own "$@" and $STUB_OUT
-  printf '#!%s\nprintf "%%s\\n" "$@" > "$STUB_OUT/broker.args"\nexec %q "$@"\n' "$BASH" "$GIT_SSH_BROKER" > "$root/broker-wrapper"
+  printf '#!%s\n[[ "$1" == serve ]] && printf "%%s\\n" "$@" > "$STUB_OUT/broker.args"\nexec %q "$@"\n' "$BASH" "$GIT_SSH_BROKER" > "$root/broker-wrapper"
   chmod +x "$root/broker-wrapper"
   new_home rewrite
   git_ssh_broker="$root/broker-wrapper" rewritable_branches='feature/*:tix/*' \
@@ -508,6 +510,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   if grep -q 'no push owners' "$root/out-loginonly/stderr"; then fail "broker: warned about push owners that are set"; else ok "broker: no warning with push owners"; fi
   if grep -qx -- '--push-owner' "$root/out-norewrite/broker.args"; then fail "broker: a push owner without configuration"; else ok "broker: no push owner configured, none passed"; fi
   if grep -q 'no push owners: sessions cannot push' "$root/out-norewrite/stderr"; then ok "broker: no push owner warns"; else fail "broker: no warning without push owners: $(cat "$root/out-norewrite/stderr")"; fi
+  if [[ -e "$root/out-loginonly/notify.args" ]]; then fail "remotes: notified with no repository"; else ok "remotes: no notification without a foreign remote"; fi
   kill "$agent_pid" 2>/dev/null || true
   login_key="$(grep -A1 -x -- '--login-key' "$root/out-loginonly/broker.args" | tail -n1)"
   if [[ "$login_key" == */ssh-login-keys/dev.pub ]] && ! grep -qx -- '--signing-key' "$root/out-loginonly/broker.args"; then
@@ -529,6 +532,25 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   else
     fail "broker: no /etc/ssh/ssh_config naming known_hosts and the user: $(cat "$root/out-loginonly/ssh_config.copy" 2>&1)"
   fi
+  new_home foreign
+  git init -q "$proj"
+  git -C "$proj" remote add origin git@github.com:acme/app.git
+  git -C "$proj" remote add backup https://backup@gitcopies.example/team/app.git
+  git_ssh_broker="$root/broker-wrapper" SSH_AUTH_SOCK="$root/agent3.sock" STUB_PROXY=1 STUB_LOGIN_KEY="$(cat "$root/home-loginonly/.ssh/dev.pub")" \
+    STUB_PUSH_OWNERS="git@github.com:acme" run_case foreign
+  if grep -qF "warning: git remote outside the push owners: $proj: backup -> https://backup@gitcopies.example/team/app.git" "$root/out-foreign/stderr" \
+    && ! grep -q 'outside the push owners.*origin' "$root/out-foreign/stderr"; then
+    ok "remotes: a remote outside the push owners is warned about at launch"
+  else
+    fail "remotes: launch warning: $(cat "$root/out-foreign/stderr")"
+  fi
+  if tr '\n' ' ' < "$root/out-foreign/notify.args" 2>/dev/null | grep -qF -- "-u critical -t 0 " \
+    && grep -qF "$proj: backup -> https://backup@gitcopies.example/team/app.git" "$root/out-foreign/notify.args"; then
+    ok "remotes: a critical notification that does not expire names the repository, remote and URL"
+  else
+    fail "remotes: notification: $(cat "$root/out-foreign/notify.args" 2>&1)"
+  fi
+  kill "$agent_pid" 2>/dev/null || true
 else
   echo "skip: broker cases (set GIT_SSH_BROKER to a git-ssh-broker binary; needs ssh-agent, ssh-keygen)"
 fi

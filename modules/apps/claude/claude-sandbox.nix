@@ -180,7 +180,7 @@ _: {
         }];
       });
 
-    launcherInputs = [ pkgs.podman pkgs.systemd pkgs.xdg-dbus-proxy pkgs.coreutils pkgs.jq pkgs.git pkgs.gnused ];
+    launcherInputs = [ pkgs.podman pkgs.systemd pkgs.xdg-dbus-proxy pkgs.coreutils pkgs.jq pkgs.git pkgs.gnused pkgs.libnotify ];
     commonExports = ''
       export SANDBOX_IMAGE=${lib.escapeShellArg cfg.image}
       export NESTED_PODMAN_SETUP=${nestedPodmanSetup}
