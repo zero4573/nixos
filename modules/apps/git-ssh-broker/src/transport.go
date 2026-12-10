@@ -21,6 +21,7 @@ type transport struct {
 	hosts   map[string]bool
 	sshCmd  []string
 	rewrite rewritePolicy
+	push    pushPolicy
 	logf    func(format string, args ...any)
 }
 
@@ -65,7 +66,56 @@ func (p rewritePolicy) describe() string {
 	return strings.Join(p.branches, ", ")
 }
 
+type pushPolicy struct {
+	owners []string
+}
+
+func newPushPolicy(owners []string) (pushPolicy, error) {
+	var p pushPolicy
+	for _, o := range owners {
+		if !pushOwnerRe.MatchString(o) || strings.Contains(o, "..") {
+			return p, fmt.Errorf("bad push owner %q: want git@<host>:<owner> or git@<host>:<owner>/<repo>", o)
+		}
+		p.owners = append(p.owners, pushTarget(o))
+	}
+	return p, nil
+}
+
+func pushTarget(address string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSuffix(address, "/")), ".git") + "/"
+}
+
+func (p pushPolicy) allows(host, path string) bool {
+	target := pushTarget("git@" + host + ":" + strings.TrimPrefix(path, "/"))
+	for _, o := range p.owners {
+		if strings.HasPrefix(target, o) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p pushPolicy) describe() string {
+	if len(p.owners) == 0 {
+		return "none"
+	}
+	var owners []string
+	for _, o := range p.owners {
+		owners = append(owners, strings.TrimSuffix(o, "/"))
+	}
+	return strings.Join(owners, ", ")
+}
+
+func (p pushPolicy) refusal(what string) error {
+	return fmt.Errorf("%s (allowed: %s). Only the user can allow another place: they run `sandbox-proxy push-owner add git@<host>:<owner>` on the host, outside the sandbox, and restart this session. Ask them; do not work around it", what, p.describe())
+}
+
+func pushes(verb string) bool {
+	return verb == "git-receive-pack" || verb == lfsAuthVerb+"upload"
+}
+
 var (
+	pushOwnerRe    = regexp.MustCompile(`^git@[A-Za-z0-9.-]+:[A-Za-z0-9_.~-]+(/[A-Za-z0-9_.-]+)*/?$`)
 	commandRe      = regexp.MustCompile(`^(git-upload-pack|git-receive-pack|git-upload-archive) '([^']*)'$`)
 	lfsAuthRe      = regexp.MustCompile(`^git-lfs-authenticate '?([^' ]*)'? (download|upload)$`)
 	repoPathRe     = regexp.MustCompile(`^/?[A-Za-z0-9_.~-]+(/[A-Za-z0-9_.-]+)+$`)
@@ -102,6 +152,9 @@ func (t *transport) validate(req request) (verb, path string, err error) {
 	}
 	if !gitProtocolRe.MatchString(req.GitProtocol) {
 		return "", "", fmt.Errorf("bad GIT_PROTOCOL %q", req.GitProtocol)
+	}
+	if pushes(verb) && !t.push.allows(req.Host, path) {
+		return "", "", t.push.refusal(fmt.Sprintf("pushes to git@%s:%s are not allowed", strings.ToLower(req.Host), strings.TrimPrefix(path, "/")))
 	}
 	return verb, path, nil
 }

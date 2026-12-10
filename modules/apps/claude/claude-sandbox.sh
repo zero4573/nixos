@@ -400,9 +400,16 @@ fi
 git_mounts=()
 git_env_flags=()
 git_signing=0
+push_owners=()
+if command -v sandbox-proxy >/dev/null 2>&1; then
+  mapfile -t push_owners < <(sandbox-proxy sandbox-push-owners 2>/dev/null || true)
+fi
+printf '%s\n' "${push_owners[@]}" > "$tmp_dir/push-owners"
 if [[ -n "${GIT_SSH_BROKER:-}" ]]; then
   git_broker_dir="$(mktemp -d)"
   broker_args=(serve --git-socket "$git_broker_dir/git.sock")
+  for o in "${push_owners[@]}"; do broker_args+=(--push-owner "$o"); done
+  [[ ${#push_owners[@]} -gt 0 ]] || warn "no push owners: sessions cannot push (sandbox-proxy push-owner add git@<host>:<owner>)"
   [[ -n "${GIT_SSH_BROKER_SSH:-}" ]] && broker_args+=(--ssh "$GIT_SSH_BROKER_SSH")
   IFS=':' read -ra rewritable_branches <<< "${GIT_SSH_BROKER_REWRITABLE_BRANCHES:-}"
   for b in "${rewritable_branches[@]}"; do [[ -n "$b" ]] && broker_args+=(--rewritable-branch "$b"); done
@@ -1106,7 +1113,8 @@ managed_mounts=()
 if [[ "$agent" != claude ]]; then
   :
 elif [[ -n "${MANAGED_SETTINGS:-}" ]]; then
-  managed_mounts=(-v "$MANAGED_SETTINGS:/etc/claude-code/managed-settings.json:ro")
+  managed_mounts=(-v "$MANAGED_SETTINGS:/etc/claude-code/managed-settings.json:ro"
+    -v "$tmp_dir/push-owners:/etc/claude-code/push-owners:ro")
 else
   echo "claude-sandbox: MANAGED_SETTINGS is unset; kill and delete commands keep Claude's default permission checks" >&2
 fi

@@ -14,6 +14,7 @@ MCP_HOST_PORT="${SANDBOX_PROXY_MCP_HOST_PORT:-47180}"
 MCP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-servers.json"
 MCP_HOST_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-host.json"
 SSH_LOGIN_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/ssh-login-keys.json"
+PUSH_OWNERS_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/push-owners.json"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -47,6 +48,11 @@ Usage:
   sandbox-proxy ssh-login list
   sandbox-proxy sandbox-ssh-login-keys <dir>   (writes <dir>/<name>.pub, prints
                                                 the paths; used by claude-sandbox)
+  sandbox-proxy push-owner add <git@host:owner[/repo]>   (where the sandboxes may push
+                                                and add remotes; none: no push)
+  sandbox-proxy push-owner remove <git@host:owner[/repo]>
+  sandbox-proxy push-owner list
+  sandbox-proxy sandbox-push-owners   (one per line; used by claude-sandbox)
 USAGE
 }
 
@@ -663,6 +669,50 @@ cmd_sandbox_ssh_login_keys() {
   done < <(ssh_login_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.publicKey)"')
 }
 
+push_owners_config_json() {
+  if [ -s "$PUSH_OWNERS_CONFIG" ]; then cat "$PUSH_OWNERS_CONFIG"; else echo '[]'; fi
+}
+
+valid_push_owner() {
+  [[ "$1" =~ ^git@[A-Za-z0-9.-]+:[A-Za-z0-9_.~-]+(/[A-Za-z0-9_.-]+)*$ && "$1" != *..* ]]
+}
+
+save_push_owners() {
+  mkdir -p "$(dirname "$PUSH_OWNERS_CONFIG")"
+  printf '%s\n' "$1" > "$PUSH_OWNERS_CONFIG.tmp"
+  mv "$PUSH_OWNERS_CONFIG.tmp" "$PUSH_OWNERS_CONFIG"
+}
+
+cmd_push_owner() {
+  local sub="${1:-}" owner="${2:-}"
+  owner="${owner%/}"
+  case "$sub" in
+    add|remove)
+      if ! valid_push_owner "$owner"; then
+        echo "sandbox-proxy: push-owner $sub requires git@<host>:<owner> or git@<host>:<owner>/<repo>" >&2
+        exit 1
+      fi
+      ;;&
+    add)
+      save_push_owners "$(push_owners_config_json | jq --arg o "$owner" '(. + [$o]) | unique')"
+      echo "sandbox-proxy: sandboxes may push to $owner (new sandboxes; running ones need a restart)"
+      ;;
+    remove)
+      save_push_owners "$(push_owners_config_json | jq --arg o "$owner" 'map(select(. != $o))')"
+      echo "sandbox-proxy: removed push owner $owner (running sandboxes keep it until restarted)"
+      ;;
+    list) cmd_sandbox_push_owners ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+cmd_sandbox_push_owners() {
+  local owner
+  while IFS= read -r owner; do
+    if valid_push_owner "$owner"; then printf '%s\n' "$owner"; fi
+  done < <(push_owners_config_json | jq -r '.[]')
+}
+
 cmd_mcp_configured() {
   [ "$(mcp_config_json | jq 'length')" -gt 0 ]
 }
@@ -768,5 +818,7 @@ case "${1:-}" in
   host-mcp-config) cmd_host_mcp_config ;;
   ssh-login) shift; cmd_ssh_login "$@" ;;
   sandbox-ssh-login-keys) shift; cmd_sandbox_ssh_login_keys "$@" ;;
+  push-owner) shift; cmd_push_owner "$@" ;;
+  sandbox-push-owners) cmd_sandbox_push_owners ;;
   *) usage; exit 1 ;;
 esac

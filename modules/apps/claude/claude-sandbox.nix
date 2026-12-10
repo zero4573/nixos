@@ -170,6 +170,14 @@ _: {
       (builtins.toJSON {
         permissions.allow = sandboxAllowRules;
         permissions.deny = sandboxDenyRules;
+        hooks.PreToolUse = [{
+          matcher = "Bash";
+          hooks = [{
+            type = "command";
+            command = "${lib.getExe' config.programs.gitSshBroker.package "git-ssh-broker"} claude-hook --push-owners /etc/claude-code/push-owners";
+            timeout = 10;
+          }];
+        }];
       });
 
     launcherInputs = [ pkgs.podman pkgs.systemd pkgs.xdg-dbus-proxy pkgs.coreutils pkgs.jq pkgs.git pkgs.gnused ];

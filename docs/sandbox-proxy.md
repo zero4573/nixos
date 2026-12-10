@@ -133,6 +133,11 @@ encoded or unreadable bodies.
 - Anything inside a claude-sandbox or kiro-sandbox (agent, install script,
   nested container) can call the MCP proxy as you, so each token's scopes are
   the real limit: keep them read-only, except ticket creation if wanted.
+- Push owners for the sandboxes: `sandbox-proxy push-owner add
+  git@<host>:<owner>` (or `<owner>/<repo>`), `remove`, `list`, kept in
+  `~/.config/sandbox-proxy/push-owners.json`; git-ssh-broker refuses a push
+  anywhere else, and every push while the list is empty (see
+  [git-ssh-broker](./git-ssh-broker.md)).
 - SSH login keys for the sandboxes: `sandbox-proxy ssh-login add <name>
   (--file <key.pub> | --op-item <item>)` stores a public key in
   `~/.config/sandbox-proxy/ssh-login-keys.json`; git-ssh-broker's agent then

@@ -94,7 +94,11 @@ exec $verb "$FAKE_REMOTES/$path"
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	tr := &transport{hosts: map[string]bool{"github.com": true}, sshCmd: []string{fakeSSH}, rewrite: rw, logf: t.Logf}
+	push, err := newPushPolicy([]string{"git@github.com:acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &transport{hosts: map[string]bool{"github.com": true}, sshCmd: []string{fakeSSH}, rewrite: rw, push: push, logf: t.Logf}
 	go tr.serve(l)
 
 	self, _ := os.Executable()
@@ -338,8 +342,88 @@ func TestDisallowedHost(t *testing.T) {
 	}
 }
 
+func TestPushOutsideTheOwnersIsRefused(t *testing.T) {
+	f := setup(t)
+	other := filepath.Join(filepath.Dir(filepath.Dir(f.remote)), "other", "app.git")
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	git(t, f.work, "clone", "-q", "--bare", f.remote, other)
+	commit(t, f.work, "b")
+	before := git(t, other, "rev-parse", "main")
+	out, err := gitErr(f.work, "push", "git@github.com:other/app.git", "main")
+	if err == nil || !strings.Contains(out, "pushes to git@github.com:other/app.git are not allowed (allowed: git@github.com:acme). Only the user can allow another place: they run `sandbox-proxy push-owner add git@<host>:<owner>` on the host") {
+		t.Fatalf("want the push refused, got err=%v:\n%s", err, out)
+	}
+	if after := git(t, other, "rev-parse", "main"); after != before {
+		t.Fatalf("the refused push moved main from %s to %s", before, after)
+	}
+	if out, err := gitErr(f.work, "ls-remote", "git@github.com:other/app.git"); err != nil {
+		t.Fatalf("a fetch from another owner is refused: %v\n%s", err, out)
+	}
+	git(t, f.work, "push", "-q", "origin", "main")
+}
+
+func TestPushPolicy_Owners(t *testing.T) {
+	policy, err := newPushPolicy([]string{"git@GitHub.com:Zero4573", "git@ssh.bitbucket.org:streamsix/", "git@github.com:acme/one.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]bool{
+		"github.com zero4573/tix.git":           true,
+		"github.com /ZERO4573/tix":              true,
+		"ssh.bitbucket.org streamsix/andy-tix":  true,
+		"github.com acme/one":                   true,
+		"github.com acme/one.git":               true,
+		"github.com acme/one-more.git":          false,
+		"github.com acme/two.git":               false,
+		"github.com zero4573-evil/tix.git":      false,
+		"github.com streamsix/tix.git":          false,
+		"bitbucket.org streamsix/andy-tix.git":  false,
+		"ssh.bitbucket.org streamsixx/andy-tix": false,
+		"ssh.bitbucket.org zero4573/andy-tix":   false,
+	} {
+		host, path, _ := strings.Cut(target, " ")
+		if got := policy.allows(host, path); got != want {
+			t.Errorf("allows(%s) = %v, want %v", target, got, want)
+		}
+	}
+	if (pushPolicy{}).allows("github.com", "acme/app.git") {
+		t.Error("a broker with no push owner allows a push")
+	}
+	for _, bad := range []string{"", "github.com:acme", "git@github.com", "git@github.com:", "https://github.com/acme", "git@github.com:acme/../x", "git@git hub.com:acme"} {
+		if _, err := newPushPolicy([]string{bad}); err == nil {
+			t.Errorf("push owner %q accepted", bad)
+		}
+	}
+}
+
+func TestValidatePushOwners(t *testing.T) {
+	push, err := newPushPolicy([]string{"git@github.com:acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &transport{hosts: map[string]bool{"github.com": true}, push: push}
+	for cmd, want := range map[string]bool{
+		"git-receive-pack 'acme/app.git'":             true,
+		"git-receive-pack 'other/app.git'":            false,
+		"git-lfs-authenticate acme/app.git upload":    true,
+		"git-lfs-authenticate other/app.git upload":   false,
+		"git-upload-pack 'other/app.git'":             true,
+		"git-upload-archive 'other/app.git'":          true,
+		"git-lfs-authenticate other/app.git download": true,
+	} {
+		_, _, err := tr.validate(request{User: "git", Host: "github.com", Command: cmd})
+		if (err == nil) != want {
+			t.Errorf("%q: err=%v, want accepted=%v", cmd, err, want)
+		}
+	}
+}
+
 func TestValidate(t *testing.T) {
-	tr := &transport{hosts: map[string]bool{"github.com": true}}
+	push, err := newPushPolicy([]string{"git@github.com:acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &transport{hosts: map[string]bool{"github.com": true}, push: push}
 	ok := request{User: "git", Host: "GitHub.com", Command: "git-receive-pack 'acme/app.git'"}
 	if _, _, err := tr.validate(ok); err != nil {
 		t.Fatalf("valid request refused: %v", err)

@@ -27,12 +27,13 @@ func serveMain(args []string) int {
 	agentSock := fs.String("agent-socket", "", "unix socket of the filtering agent (SSH_AUTH_SOCK in the sandbox)")
 	upstream := fs.String("upstream-agent", os.Getenv("SSH_AUTH_SOCK"), "the host's ssh-agent socket")
 	sshBin := fs.String("ssh", "ssh", "the host's ssh command")
-	var hosts, signingKeys, loginKeys, rewritable, emails listFlag
+	var hosts, signingKeys, loginKeys, rewritable, emails, pushOwners listFlag
 	fs.Var(&hosts, "allow-host", "an allowed remote host (repeatable; default GitHub and Bitbucket)")
 	fs.Var(&signingKeys, "signing-key", "an OpenSSH public key the agent may sign git signatures with (repeatable)")
 	fs.Var(&loginKeys, "login-key", "an OpenSSH public key the agent may sign anything with, SSH logins included (repeatable)")
 	fs.Var(&rewritable, "rewritable-branch", "a branch glob (path.Match: * doesn't cross /) a push may rewrite when it drops only your commits (repeatable; default none)")
 	fs.Var(&emails, "identity-email", "one of your git emails: the commits a rewrite may drop (repeatable; none: no rewrite)")
+	fs.Var(&pushOwners, "push-owner", "where a push may go: git@<host>:<owner> or git@<host>:<owner>/<repo> (repeatable; none: no push)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -45,11 +46,16 @@ func serveMain(args []string) int {
 		fmt.Fprintf(os.Stderr, "git-ssh-broker serve: %v\n", err)
 		return 2
 	}
+	push, err := newPushPolicy(pushOwners)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "git-ssh-broker serve: %v\n", err)
+		return 2
+	}
 	logger := log.New(os.Stderr, "git-ssh-broker: ", 0)
 	if len(hosts) == 0 {
 		hosts = defaultHosts
 	}
-	t := &transport{hosts: map[string]bool{}, sshCmd: []string{*sshBin}, rewrite: rewrite, logf: logger.Printf}
+	t := &transport{hosts: map[string]bool{}, sshCmd: []string{*sshBin}, rewrite: rewrite, push: push, logf: logger.Printf}
 	for _, h := range hosts {
 		t.hosts[strings.ToLower(h)] = true
 	}

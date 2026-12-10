@@ -37,6 +37,40 @@ ssh (`~/.ssh/config`, the 1Password agent) and relays the stream.
   messages at 256 KiB, the held push commands at 16 MiB, so a bad peer can't
   make the broker allocate without limit.
 
+### Push owners
+
+A push (`git-receive-pack`, and `git-lfs-authenticate <repo> upload`) only goes
+to an address under a push owner: `git@<host>:<owner>` or
+`git@<host>:<owner>/<repo>`, one `--push-owner` each (`pushPolicy`). The host
+must be the one named (`ssh.bitbucket.org` does not cover `bitbucket.org`), the
+owner matches whole and without regard to case, and with no push owner every
+push is refused. Fetches are not limited by owner. The refusal names the
+allowed owners and happens before ssh starts.
+
+Push owners aren't Nix config and no address is in this repo: they live in
+`~/.config/sandbox-proxy/push-owners.json` on the host, which no sandbox can
+read or write, managed with `sandbox-proxy push-owner add
+git@<host>:<owner>`, `remove` and `list`. Each launch reads them with
+`sandbox-proxy sandbox-push-owners`; a running sandbox keeps its list until
+restarted.
+
+### Remote guard (Claude)
+
+`git-ssh-broker claude-hook --push-owners <file>` is a Claude Code `PreToolUse`
+hook for `Bash`, set in the sandbox's managed settings, which no other settings
+file can lift. The launcher mounts the launch's push owners read-only at
+`/etc/claude-code/push-owners`. The hook refuses (exit 2, with the allowed
+owners) a command that points a remote at, or pushes straight to, a network
+address outside them (`remoteAddresses`): `git remote add`, `git remote
+set-url`, `jj git remote add|set-url`, a `remote.<name>.url` or `pushurl`
+config value, a `url.<base>.insteadOf` rewrite, and `git push <address>` or
+`--repo`. An address built from a variable or a substitution is refused too,
+since it can't be checked. A local path or `file://` remote is allowed (it
+leaves the machine through no push), as is every command that names a remote
+by its name. The hook is a guard that makes Claude stop and ask, not the lock:
+a session can still write `.git/config` by hand, and the broker then refuses
+the push.
+
 ### Push checks
 
 `pushFilter` holds back `git-receive-pack`'s ref-update commands (up to the
@@ -105,7 +139,9 @@ command line (`ssh other@host`).
 ## Residual risk
 
 Anything in a sandbox can push (non-force, or rewriting your own commits on a
-rewritable branch) to any repo your keys reach, and sign commits as you. With
+rewritable branch) to any repo of a push owner your keys reach, and sign
+commits as you. HTTPS remotes don't pass the broker: the sandboxes get no git
+HTTPS credentials, and only the Claude hook refuses such a remote. With
 login keys it can also log in to, and run anything on, every host those keys
 open.
 1Password still asks to approve the broker's use of the keys.

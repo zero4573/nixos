@@ -53,4 +53,20 @@ out="$(start)"
 [ "$(runs)" = 2 ] || fail "a reachable proxy was recreated: $out"
 grep -q 'MCP proxy already running for: atlassian' <<< "$out" || fail "reachable proxy not reported as running: $out"
 
+proxy() { XDG_CONFIG_HOME="$tmp/config" HOME="$tmp" bash "$here/sandbox-proxy.sh" "$@" 2>&1; }
+
+[ -z "$(proxy sandbox-push-owners)" ] || fail "push owners listed before any was added"
+proxy push-owner add git@github.com:acme/ > /dev/null
+proxy push-owner add git@ssh.bitbucket.org:team > /dev/null
+proxy push-owner add git@github.com:acme > /dev/null
+[ "$(proxy sandbox-push-owners)" = $'git@github.com:acme\ngit@ssh.bitbucket.org:team' ] || fail "push owners after add: $(proxy sandbox-push-owners)"
+[ "$(proxy push-owner list)" = "$(proxy sandbox-push-owners)" ] || fail "push-owner list differs from sandbox-push-owners"
+for bad in "" github.com:acme https://github.com/acme 'git@github.com:acme/../x' 'git@github.com:a b'; do
+  if proxy push-owner add "$bad" > /dev/null; then fail "push-owner add accepted '$bad'"; fi
+done
+proxy push-owner remove git@github.com:acme > /dev/null
+[ "$(proxy sandbox-push-owners)" = git@ssh.bitbucket.org:team ] || fail "push owners after remove: $(proxy sandbox-push-owners)"
+echo '["git@ok.example:one","https://evil.example/x"]' > "$tmp/config/sandbox-proxy/push-owners.json"
+[ "$(proxy sandbox-push-owners)" = git@ok.example:one ] || fail "a hand-edited bad push owner is passed on: $(proxy sandbox-push-owners)"
+
 echo "sandbox-proxy-test: ok"

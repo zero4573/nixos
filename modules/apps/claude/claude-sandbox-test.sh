@@ -74,6 +74,7 @@ case "$1" in
   sandbox-maven-settings) echo '<settings/>' ;;
   sandbox-maven-repo-url) echo 'http://registry-proxy:7080/artifactory/java-virtual' ;;
   sandbox-gradle-init) echo 'allprojects {}' ;;
+  sandbox-push-owners) printf '%s\n' ${STUB_PUSH_OWNERS:-} ;;
   sandbox-ssh-login-keys)
     [[ -n "${STUB_LOGIN_KEY:-}" ]] || exit 0
     echo "$STUB_LOGIN_KEY" > "$2/dev.pub"
@@ -391,6 +392,7 @@ if mounts noplugins | grep -q "/.tool-versions"; then fail "mount with no plugin
 new_home managed
 run_case managed
 assert_mount managed "/nix/store/fake-managed-settings.json:/etc/claude-code/managed-settings.json:ro" "managed settings mounted read-only"
+if mounts managed | grep -q '/push-owners:/etc/claude-code/push-owners:ro$'; then ok "push owners mounted read-only for the managed hook"; else fail "no push owners mount: $(mounts managed)"; fi
 new_home nomanaged
 managed_settings="" run_case nomanaged
 if mounts nomanaged | grep -q '/etc/claude-code/'; then fail "managed settings mounted without MANAGED_SETTINGS"; else ok "no managed settings mount without MANAGED_SETTINGS"; fi
@@ -497,7 +499,15 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   agent_pid=$!
   for _ in $(seq 1 50); do [[ -S "$root/agent3.sock" ]] && break; sleep 0.1; done
   git_ssh_broker="$root/broker-wrapper" SSH_AUTH_SOCK="$root/agent3.sock" STUB_PROXY=1 STUB_LOGIN_KEY="$(cat "$home/.ssh/dev.pub")" \
-    run_case loginonly
+    STUB_PUSH_OWNERS="git@github.com:acme git@ssh.bitbucket.org:team" run_case loginonly
+  if tr '\n' ' ' < "$root/out-loginonly/broker.args" | grep -qF -- '--push-owner git@github.com:acme --push-owner git@ssh.bitbucket.org:team '; then
+    ok "broker: sandbox-proxy's push owners passed as --push-owner"
+  else
+    fail "broker: push owner args: $(tr '\n' ' ' < "$root/out-loginonly/broker.args")"
+  fi
+  if grep -q 'no push owners' "$root/out-loginonly/stderr"; then fail "broker: warned about push owners that are set"; else ok "broker: no warning with push owners"; fi
+  if grep -qx -- '--push-owner' "$root/out-norewrite/broker.args"; then fail "broker: a push owner without configuration"; else ok "broker: no push owner configured, none passed"; fi
+  if grep -q 'no push owners: sessions cannot push' "$root/out-norewrite/stderr"; then ok "broker: no push owner warns"; else fail "broker: no warning without push owners: $(cat "$root/out-norewrite/stderr")"; fi
   kill "$agent_pid" 2>/dev/null || true
   login_key="$(grep -A1 -x -- '--login-key' "$root/out-loginonly/broker.args" | tail -n1)"
   if [[ "$login_key" == */ssh-login-keys/dev.pub ]] && ! grep -qx -- '--signing-key' "$root/out-loginonly/broker.args"; then
