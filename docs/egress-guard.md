@@ -27,7 +27,11 @@ registry-proxy's address there). The guard listens on `:3128` (enforcing,
 enforced ones.
 
 Its config is generated at each start (`$XDG_RUNTIME_DIR/sandbox-proxy/egress-guard.json`)
-and a change recreates the container:
+and a change recreates the container. `egress-allow add|remove` and
+`push-owner add|remove` do that themselves when the guard is running, so a
+rule applies to running sandboxes at once; the restart closes the connections
+open through the guard (a session's request in flight fails and is retried),
+and an unchanged list restarts nothing:
 
 - `fullAccess`: the hosts Claude Code signs in and talks to
   (`api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`,

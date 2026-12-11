@@ -14,9 +14,13 @@ case "$1" in
   run)
     echo run >> "$STUB_STATE/runs"
     while [ $# -gt 0 ]; do
-      case "$1" in --label) echo "${2#*=}" > "$STUB_STATE/label"; shift ;; esac
+      case "$1" in
+        --label) echo "${2#*=}" > "$STUB_STATE/label"; shift ;;
+        --name) touch "$STUB_STATE/container.$2"; shift ;;
+      esac
       shift
     done ;;
+  container) [ "$2" = exists ] && [ -f "$STUB_STATE/container.$3" ] ;;
   network)
     case "$2" in
       exists) [ -f "$STUB_STATE/network.$3" ] ;;
@@ -123,6 +127,25 @@ guard_config="$tmp/run/sandbox-proxy/egress-guard.json"
 [ "$(jq -c '.gitFetchHosts' "$guard_config")" = '["bitbucket.org","git.example.net","github.com","gitlab.com"]' ] || fail "gitFetchHosts: $(jq -c '.gitFetchHosts' "$guard_config")"
 jq -e '.fullAccess | index("*.timeplay.me") and index("api.anthropic.com")' "$guard_config" > /dev/null || fail "fullAccess: $(jq -c '.fullAccess' "$guard_config")"
 [ "$(jq -r '.listen + " " + .logOnlyListen' "$guard_config")" = ":3128 :3129" ] || fail "guard ports: $(jq -c . "$guard_config")"
+guarded() {
+  PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp" \
+    EGRESS_GUARD="$tmp/bin/egress-guard-stub" bash "$here/sandbox-proxy.sh" "$@" 2>&1
+}
+before="$(runs)"
+out="$(guarded egress-allow add late.example.org)" || fail "egress-allow add with a running guard failed: $out"
+[ "$(runs)" = "$((before + 1))" ] || fail "egress-allow add did not restart the running guard: $out"
+jq -e '.fullAccess | index("late.example.org")' "$guard_config" > /dev/null || fail "the restarted guard lacks the added host: $(jq -c '.fullAccess' "$guard_config")"
+guarded egress-allow add late.example.org > /dev/null
+[ "$(runs)" = "$((before + 1))" ] || fail "an unchanged egress list restarted the guard"
+guarded egress-allow remove late.example.org > /dev/null
+[ "$(runs)" = "$((before + 2))" ] || fail "egress-allow remove did not restart the running guard"
+if jq -e '.fullAccess | index("late.example.org")' "$guard_config" > /dev/null; then fail "the removed host is still in the guard's config"; fi
+guarded push-owner add git@gitlab.com:late-owner > /dev/null
+[ "$(runs)" = "$((before + 3))" ] || fail "push-owner add did not restart the running guard"
+jq -e '.pathAccess | index("gitlab.com/late-owner")' "$guard_config" > /dev/null || fail "the restarted guard lacks the new push owner: $(jq -c '.pathAccess' "$guard_config")"
+guarded push-owner remove git@gitlab.com:late-owner > /dev/null
+[ "$(runs)" = "$((before + 4))" ] || fail "push-owner remove did not restart the running guard"
+
 ca="$(XDG_DATA_HOME="$tmp/data" EGRESS_GUARD="$tmp/bin/egress-guard-stub" proxy sandbox-egress-ca)"
 [ -s "$ca" ] && [ "$ca" = "$tmp/data/sandbox-proxy/egress-ca/ca.crt" ] || fail "sandbox-egress-ca printed '$ca'"
 [ "$(proxy sandbox-egress-proxy)" = http://egress-guard:3128 ] || fail "sandbox-egress-proxy: $(proxy sandbox-egress-proxy)"

@@ -743,10 +743,12 @@ cmd_push_owner() {
     add)
       save_push_owners "$(push_owners_config_json | jq --arg o "$owner" '(. + [$o]) | unique')"
       echo "sandbox-proxy: sandboxes may push to $owner (new sandboxes; running ones need a restart)"
+      apply_egress_rules
       ;;
     remove)
       save_push_owners "$(push_owners_config_json | jq --arg o "$owner" 'map(select(. != $o))')"
       echo "sandbox-proxy: removed push owner $owner (running sandboxes keep it until restarted)"
+      apply_egress_rules
       ;;
     list) cmd_sandbox_push_owners ;;
     *) usage; exit 1 ;;
@@ -781,6 +783,14 @@ egress_allowed_hosts() {
   done < <(egress_allow_config_json | jq -r '.[]')
 }
 
+apply_egress_rules() {
+  if podman container exists egress-guard 2>/dev/null; then
+    cmd_start egress
+  else
+    echo "sandbox-proxy: the egress guard is not running; it reads the rules when it starts"
+  fi
+}
+
 cmd_egress_allow() {
   local sub="${1:-}" host="${2:-}"
   host="${host,,}"
@@ -793,11 +803,13 @@ cmd_egress_allow() {
       ;;&
     add)
       save_egress_allow "$(egress_allow_config_json | jq --arg h "$host" '(. + [$h]) | unique')"
-      echo "sandbox-proxy: guarded sandboxes may send anything to $host (applied by the next sandbox start)"
+      echo "sandbox-proxy: guarded sandboxes may send anything to $host"
+      apply_egress_rules
       ;;
     remove)
       save_egress_allow "$(egress_allow_config_json | jq --arg h "$host" 'map(select(. != $h))')"
-      echo "sandbox-proxy: removed $host from the egress hosts (applied by the next sandbox start)"
+      echo "sandbox-proxy: removed $host from the egress hosts"
+      apply_egress_rules
       ;;
     list) egress_allowed_hosts ;;
     *) usage; exit 1 ;;
@@ -844,7 +856,7 @@ start_egress() {
   guard_config="$RUNTIME_DIR/egress-guard.json"
   fp="$(fingerprint "$config" "$EGRESS_GUARD" "$(cat "$EGRESS_CA_DIR/ca.crt")")"
   if [ -s "$guard_config" ] && containers_current "$fp" egress-guard; then
-    echo "sandbox-proxy: egress guard already running"
+    echo "sandbox-proxy: egress guard already running with these rules"
     return 0
   fi
   printf '%s\n' "$config" > "$guard_config.tmp"
