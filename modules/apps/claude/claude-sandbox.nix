@@ -186,6 +186,7 @@ _: {
       export NESTED_PODMAN_SETUP=${nestedPodmanSetup}
       export NESTED_PODMAN_ENV_BIN=${nestedPodmanEnv}/bin
       export NIX_DAEMON_SOCKET_DIR=/nix/var/nix/daemon-socket
+      export SANDBOX_CONFIG_EGRESS=${cfg.egress}
       export ASDF_VM_BIN=${pkgs.asdf-vm}/bin
       export CLAUDE_GIT_UPDATE=${gitUpdate}
       export GIT_SSH_BROKER=${lib.getExe' config.programs.gitSshBroker.package "git-ssh-broker"}
@@ -259,6 +260,12 @@ _: {
       default = [ ];
       example = [ "TIX_*" ];
       description = "Names (globs) of host environment variables passed into the sandbox; SANDBOX_PASS_ENV at launch adds more.";
+    };
+
+    options.programs.claudeSandbox.egress = lib.mkOption {
+      type = lib.types.enum [ "off" "log" "enforce" ];
+      default = "off";
+      description = "Whether claude-sandbox and kiro-sandbox sessions reach the internet only through sandbox-proxy's egress-guard (docs/egress-guard.md): log refuses nothing and records what enforce would refuse; SANDBOX_EGRESS at launch overrides it.";
     };
 
     options.programs.claudeSandbox.readOnlyPaths = lib.mkOption {

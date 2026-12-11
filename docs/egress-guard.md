@@ -4,9 +4,40 @@ The forward proxy a sandbox's outbound HTTP and HTTPS will go through
 (`modules/apps/sandbox-proxy/egress-guard/`, Go, standard library only). It
 exists so that a page or a tool result that talks an agent into copying a
 repository out (a `git push` to an HTTPS remote, an upload with `curl`) finds
-no way to send it. `sandbox-proxy start egress` runs it; no sandbox uses it
-yet, so a sandbox's network is unchanged until the launcher joins a session
-to it.
+no way to send it. A session is behind it when launched with
+`SANDBOX_EGRESS=enforce` (or `log`), or always with
+`programs.claudeSandbox.egress`; the default is `off`.
+
+## A guarded session
+
+| What the launcher does | Why |
+| --- | --- |
+| `sandbox-proxy start egress`, and the pod joins `sandbox-egress` only | the internal network has no route out and no outside DNS: what ignores the proxy fails, it does not leak |
+| `HTTPS_PROXY`, `HTTP_PROXY` (both cases) = `sandbox-proxy sandbox-egress-proxy`, set after the passed-through variables | `log` uses the port that refuses nothing |
+| `NO_PROXY` = localhost, registry-proxy, mcp-proxy, egress-guard, the Artifactory host | packages and MCP servers keep going through their own proxies, which hold the credentials |
+| the CA bundle plus the guard's authority replaces the bundle (`SSL_CERT_FILE`, `/etc/ssl/certs`, `/etc/pki`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `REQUESTS_CA_BUNDLE`, `NIX_SSL_CERT_FILE`) | the guard decrypts HTTPS to see the method |
+| `SANDBOX_PORTS` are published by a container `<pod>-ports` (`sandbox-proxy port-relay`, the guard binary's `relay`) on `sandbox-egress-out` and `sandbox-egress` | a pod on an internal network cannot publish ports; the relay forwards host connections to the same port of the pod and is removed with it |
+
+Start with `SANDBOX_EGRESS=log`, work as usual, then read what `enforce` would
+have refused: `podman logs egress-guard | jq -r 'select(.action == "would-deny") | .host' | sort | uniq -c`.
+Add a host that is needed with `sandbox-proxy egress-allow add <host>`; it
+applies at once.
+
+Known gaps of a guarded session:
+
+- Java ignores `HTTPS_PROXY` and has its own trust store: Maven and Gradle
+  reach Artifactory through registry-proxy as before, and nothing else (the
+  Gradle plugin portal, a wrapper download from services.gradle.org).
+- Containers started inside the session get the proxy variables from podman
+  but not the authority: an HTTPS download in a `podman build` fails its
+  certificate check unless the Containerfile adds the CA.
+- Claude's claude.ai connectors (`mcp-proxy.anthropic.com`) and telemetry are
+  refused, as any POST is. `sandbox-proxy egress-allow add
+  mcp-proxy.anthropic.com` allows the connectors, and with them whatever they
+  can send.
+- Kiro's endpoints are not built in: run it with `log` first and allow the
+  exact hosts it posts to, not `*.amazonaws.com`.
+- Chromium (Playwright) is not set up for the proxy.
 
 ## How it is run
 

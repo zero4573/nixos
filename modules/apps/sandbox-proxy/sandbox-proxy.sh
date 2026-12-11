@@ -75,6 +75,9 @@ Usage:
   sandbox-proxy sandbox-egress-proxy [log]   (the proxy URL a guarded sandbox uses;
                                               log: the port that refuses nothing)
   sandbox-proxy sandbox-egress-ca   (path of the guard's CA certificate, created once)
+  sandbox-proxy port-relay <container> <sandbox> <ip>:<port>...   (publishes the ports
+                                              of a guarded sandbox, which cannot
+                                              publish its own; removed with podman rm)
 USAGE
 }
 
@@ -840,6 +843,34 @@ cmd_sandbox_egress_ca() {
   echo "$EGRESS_CA_DIR/ca.crt"
 }
 
+cmd_port_relay() {
+  local name="${1:-}" target="${2:-}" publish
+  local publish_flags=() ports=()
+  : "${EGRESS_GUARD:?sandbox-proxy: EGRESS_GUARD is unset (run the sandbox-proxy package, not the script)}"
+  if [ $# -lt 3 ] || [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ ! "$target" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+    usage
+    exit 1
+  fi
+  shift 2
+  for publish in "$@"; do
+    if [[ ! "$publish" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]+)$ ]]; then
+      echo "sandbox-proxy: port-relay publishes <IPv4>:<port>, not '$publish'" >&2
+      exit 1
+    fi
+    publish_flags+=(-p "${BASH_REMATCH[1]}:${BASH_REMATCH[3]}:${BASH_REMATCH[3]}")
+    ports+=("${BASH_REMATCH[3]}")
+  done
+  podman run -d --replace \
+    --name "$name" \
+    --label "sandbox-proxy.port-relay=$target" \
+    --network "$EGRESS_OUT_NETWORK_NAME" \
+    --network "$EGRESS_NETWORK_NAME" \
+    "${publish_flags[@]}" \
+    -v "$EGRESS_GUARD:/usr/local/bin/egress-guard:ro" \
+    --entrypoint /usr/local/bin/egress-guard \
+    "$CADDY_IMAGE" relay "$target" "${ports[@]}" >/dev/null
+}
+
 cmd_sandbox_egress_proxy() {
   if [ "${1:-}" = log ]; then
     echo "http://egress-guard:$EGRESS_LOG_ONLY_PORT"
@@ -990,5 +1021,6 @@ case "${1:-}" in
   egress-allow) shift; cmd_egress_allow "$@" ;;
   sandbox-egress-proxy) shift; cmd_sandbox_egress_proxy "$@" ;;
   sandbox-egress-ca) cmd_sandbox_egress_ca ;;
+  port-relay) shift; cmd_port_relay "$@" ;;
   *) usage; exit 1 ;;
 esac

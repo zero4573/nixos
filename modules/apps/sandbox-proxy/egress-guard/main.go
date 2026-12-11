@@ -17,6 +17,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 4 && os.Args[1] == "relay" {
+		log.Fatal(runRelays(os.Args[2], os.Args[3:]))
+	}
 	configPath := flag.String("config", "/etc/egress-guard.json", "the guard's config (listen, logOnlyListen, caCert, caKey, fullAccess, pathAccess, gitFetchHosts)")
 	flag.Parse()
 

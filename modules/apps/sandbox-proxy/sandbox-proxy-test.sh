@@ -13,6 +13,7 @@ case "$1" in
   inspect) [ ! -f "$STUB_STATE/label" ] || echo "true $(cat "$STUB_STATE/label")" ;;
   run)
     echo run >> "$STUB_STATE/runs"
+    echo "$*" > "$STUB_STATE/last-run"
     while [ $# -gt 0 ]; do
       case "$1" in
         --label) echo "${2#*=}" > "$STUB_STATE/label"; shift ;;
@@ -79,7 +80,7 @@ out="$(start)"
 [ "$(runs)" = 2 ] || fail "a reachable proxy was recreated: $out"
 grep -q 'MCP proxy already running for: atlassian' <<< "$out" || fail "reachable proxy not reported as running: $out"
 
-proxy() { XDG_CONFIG_HOME="$tmp/config" HOME="$tmp" bash "$here/sandbox-proxy.sh" "$@" 2>&1; }
+proxy() { PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" HOME="$tmp" bash "$here/sandbox-proxy.sh" "$@" 2>&1; }
 
 [ -z "$(proxy sandbox-push-owners)" ] || fail "push owners listed before any was added"
 proxy push-owner add git@github.com:acme/ > /dev/null
@@ -145,6 +146,16 @@ guarded push-owner add git@gitlab.com:late-owner > /dev/null
 jq -e '.pathAccess | index("gitlab.com/late-owner")' "$guard_config" > /dev/null || fail "the restarted guard lacks the new push owner: $(jq -c '.pathAccess' "$guard_config")"
 guarded push-owner remove git@gitlab.com:late-owner > /dev/null
 [ "$(runs)" = "$((before + 4))" ] || fail "push-owner remove did not restart the running guard"
+
+guarded port-relay claude-sandbox-app-ports claude-sandbox-app 127.0.0.1:8080 10.0.0.5:3000 > /dev/null || fail "port-relay failed"
+relay_run="$(cat "$tmp/state/last-run")"
+[[ "$relay_run" == *"--name claude-sandbox-app-ports "* && "$relay_run" == *" -p 127.0.0.1:8080:8080 -p 10.0.0.5:3000:3000 "* ]] || fail "port-relay publishes: $relay_run"
+[[ "$relay_run" == *"--network sandbox-egress-out --network sandbox-egress "* ]] || fail "port-relay networks: $relay_run"
+[[ "$relay_run" == *" relay claude-sandbox-app 8080 3000" ]] || fail "port-relay command: $relay_run"
+for bad in 8080 0.0.0.0 '127.0.0.1:http' ':8080'; do
+  if guarded port-relay relay-name sandbox-name "$bad" > /dev/null; then fail "port-relay accepted '$bad'"; fi
+done
+if guarded port-relay relay-name 'bad name' 127.0.0.1:8080 > /dev/null; then fail "port-relay accepted a target with a space"; fi
 
 ca="$(XDG_DATA_HOME="$tmp/data" EGRESS_GUARD="$tmp/bin/egress-guard-stub" proxy sandbox-egress-ca)"
 [ -s "$ca" ] && [ "$ca" = "$tmp/data/sandbox-proxy/egress-ca/ca.crt" ] || fail "sandbox-egress-ca printed '$ca'"

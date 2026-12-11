@@ -76,6 +76,12 @@ Sandbox settings (environment; the same SANDBOX_* for claude-sandbox):
                             127.0.0.1 only (0.0.0.0:3000: every interface,
                             for another device; to open a ticket's apps
                             on this machine, tix ws run / tix ws browse)
+  SANDBOX_EGRESS=enforce    the session reaches the internet only through
+                            sandbox-proxy's egress-guard: reads anywhere,
+                            writes only to `sandbox-proxy egress-allow`
+                            hosts and the push owners (log: refuse nothing,
+                            record what would be; off: no guard; default
+                            programs.claudeSandbox.egress)
   SANDBOX_NAME=<label>      pod kiro-sandbox-<label>
   SANDBOX_QUIET=1           only print warnings while launching
   SANDBOX_PASS_ENV="A_* B"  more host variables to pass in (name globs,
@@ -167,6 +173,12 @@ Sandbox settings (environment; the same SANDBOX_* for kiro-sandbox):
                             127.0.0.1 only (0.0.0.0:3000: every interface,
                             for another device; to open a ticket's apps
                             on this machine, tix ws run / tix ws browse)
+  SANDBOX_EGRESS=enforce    the session reaches the internet only through
+                            sandbox-proxy's egress-guard: reads anywhere,
+                            writes only to `sandbox-proxy egress-allow`
+                            hosts and the push owners (log: refuse nothing,
+                            record what would be; off: no guard; default
+                            programs.claudeSandbox.egress)
   SANDBOX_NAME=<label>      pod claude-sandbox-<label>
   SANDBOX_QUIET=1           only print warnings while launching
   SANDBOX_PASS_ENV="A_* B"  more host variables to pass in (name globs,
@@ -199,15 +211,23 @@ EOF
 fi
 
 [[ "${SANDBOX_QUIET:-}" == 1 ]] && quiet=1
+egress_mode="${SANDBOX_EGRESS:-${SANDBOX_CONFIG_EGRESS:-off}}"
+if [[ ! "$egress_mode" =~ ^(off|log|enforce)$ ]]; then
+  echo "$sandbox_name: SANDBOX_EGRESS must be off, log or enforce: $egress_mode" >&2
+  exit 1
+fi
 port_flags=()
+port_publishes=()
 IFS=',' read -ra ports <<< "${SANDBOX_PORTS:-}"
 for p in "${ports[@]}"; do
   [[ -n "$p" ]] || continue
   # podman publishes a port on every interface unless an address is given
   if [[ "$p" =~ ^[0-9]+$ ]]; then
     port_flags+=(-p "127.0.0.1:$p:$p")
+    port_publishes+=("127.0.0.1:$p")
   elif [[ "$p" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]+)$ ]]; then
     port_flags+=(-p "${BASH_REMATCH[1]}:${BASH_REMATCH[3]}:${BASH_REMATCH[3]}")
+    port_publishes+=("$p")
   else
     echo "$sandbox_name: SANDBOX_PORTS must be a comma-separated list of ports (or <IPv4>:<port>): $p" >&2
     exit 1
@@ -273,6 +293,7 @@ cleanup() {
     kill "$herdr_watch_pid" 2>/dev/null || true
     herdr_report ""
   fi
+  [[ -n "${pod_name:-}" ]] && podman rm -f -t 0 "$pod_name-ports" >/dev/null 2>&1 || true
   [[ -n "${pod_name:-}" ]] && podman pod rm -f -t 5 "$pod_name" >/dev/null 2>&1 || true
   [[ -n "${tmp_dir:-}" && -d "$tmp_dir" ]] && rm -rf "$tmp_dir"
   [[ -n "${dbus_proxy_dir:-}" && -d "$dbus_proxy_dir" ]] && rm -rf "$dbus_proxy_dir"
@@ -322,9 +343,38 @@ if command -v sandbox-proxy >/dev/null 2>&1; then
   fi
 fi
 
+egress_env_flags=()
+ca_bundle="$CACERT_BUNDLE"
+if [[ "$egress_mode" != off ]]; then
+  if ! command -v sandbox-proxy >/dev/null 2>&1; then
+    echo "$sandbox_name: SANDBOX_EGRESS=$egress_mode needs sandbox-proxy, which is not installed" >&2
+    exit 1
+  fi
+  log "starting the egress guard (SANDBOX_EGRESS=$egress_mode)"
+  sandbox-proxy start egress
+  egress_proxy="$(sandbox-proxy sandbox-egress-proxy "$egress_mode")"
+  egress_ca="$(sandbox-proxy sandbox-egress-ca)"
+  ca_bundle="$tmp_dir/ca-bundle.crt"
+  cat "$CACERT_BUNDLE" "$egress_ca" > "$ca_bundle"
+  mounts+=(-v "$ca_bundle:$ca_bundle:ro")
+  network_flags+=(--network sandbox-egress)
+  no_proxy="localhost,127.0.0.1,::1,registry-proxy,mcp-proxy,egress-guard"
+  if extra_host="$(sandbox-proxy sandbox-extra-host --egress 2>/dev/null)"; then
+    no_proxy+=",${extra_host%%:*}"
+  fi
+  for proxy_var in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; do
+    egress_env_flags+=(-e "$proxy_var=$egress_proxy")
+  done
+  egress_env_flags+=(-e "NO_PROXY=$no_proxy" -e "no_proxy=$no_proxy" -e "SANDBOX_EGRESS=$egress_mode")
+  for ca_var in NODE_EXTRA_CA_CERTS CURL_CA_BUNDLE GIT_SSL_CAINFO REQUESTS_CA_BUNDLE NIX_SSL_CERT_FILE; do
+    egress_env_flags+=(-e "$ca_var=$ca_bundle")
+  done
+  [[ "$egress_mode" == log ]] && warn "SANDBOX_EGRESS=log: nothing is refused; see what would be with: podman logs egress-guard | grep would-deny"
+fi
+
 proxy_mcp_config=""
 if [[ "$proxy_mcp" == 1 ]]; then
-  network_flags+=(--network sandbox-mcp)
+  [[ "$egress_mode" != off ]] || network_flags+=(--network sandbox-mcp)
   proxy_mcp_config="$(sandbox-proxy sandbox-mcp-config)"
   if [[ "$agent" == kiro && -n "${MCP_RELAY:-}" ]]; then
     # kiro's v3 engine only connects to https or localhost MCP URLs: a loopback relay in the container reaches the proxy
@@ -337,7 +387,7 @@ if [[ "$proxy_mcp" == 1 ]]; then
 fi
 
 if [[ "$proxy_registry" == 1 ]]; then
-  network_flags+=(--network sandbox-registry)
+  [[ "$egress_mode" != off ]] || network_flags+=(--network sandbox-registry)
 
   if npmrc_line="$(sandbox-proxy sandbox-npmrc 2>/dev/null)"; then
     echo "$npmrc_line" > "$tmp_dir/.npmrc"
@@ -364,7 +414,9 @@ if [[ "$proxy_registry" == 1 ]]; then
     registry_env_flags+=(-e "REGISTRY_MIRROR_PREFIX=$docker_prefix")
   fi
 
-  if extra_host="$(sandbox-proxy sandbox-extra-host 2>/dev/null)"; then
+  extra_host_args=()
+  [[ "$egress_mode" == off ]] || extra_host_args=(--egress)
+  if extra_host="$(sandbox-proxy sandbox-extra-host "${extra_host_args[@]}" 2>/dev/null)"; then
     network_flags+=(--add-host "$extra_host")
   fi
 fi
@@ -514,6 +566,7 @@ while read -r old_pod created; do
   [[ -n "$old_pod" && "$created" =~ ^[0-9]+$ ]] || continue
   [[ "$(podman inspect -f '{{.State.Running}}' "$old_pod-$agent" 2>/dev/null)" == true ]] && continue
   (( now - created > 600 )) || continue
+  podman rm -f -t 0 "$old_pod-ports" >/dev/null 2>&1 || true
   podman pod rm -f -t 0 "$old_pod" >/dev/null 2>&1 \
     && log "removed the orphaned pod $old_pod"
 done < <(podman pod ps --filter "label=$sandbox_name.project" --format '{{.Name}} {{.Created.Unix}}' 2>/dev/null || true)
@@ -521,6 +574,8 @@ done < <(podman pod ps --filter "label=$sandbox_name.project" --format '{{.Name}
 # podman honours aisandbox.slice only through the pod's cgroup parent, not the systemd-run scope
 pod_memory="${SANDBOX_POD_MEMORY:-$(awk '/^MemTotal:/ { printf "%dk", $2 / 4 }' /proc/meminfo)}"
 cgroup_flags=(--cgroup-parent=aisandbox.slice --memory="$pod_memory" --memory-swap="$pod_memory")
+pod_port_flags=("${port_flags[@]}")
+[[ "$egress_mode" == off ]] || pod_port_flags=()
 pod_name=""
 n=1
 log "podman: creating the pod"
@@ -532,7 +587,7 @@ while [[ -z "$pod_name" ]]; do
   if create_err="$(podman pod create --name "$candidate" --infra-name "$candidate-infra" \
       "${cgroup_flags[@]}" \
       "${name_labels[@]}" \
-      "${port_flags[@]}" \
+      "${pod_port_flags[@]}" \
       "${network_flags[@]}" 2>&1 >/dev/null)"; then
     pod_name="$candidate"
   elif grep -qi "cgroup" <<< "$create_err" && [[ ${#cgroup_flags[@]} -gt 0 ]]; then
@@ -545,6 +600,10 @@ while [[ -z "$pod_name" ]]; do
   fi
 done
 log "pod $pod_name"
+if [[ "$egress_mode" != off && ${#port_publishes[@]} -gt 0 ]]; then
+  sandbox-proxy port-relay "$pod_name-ports" "$pod_name" "${port_publishes[@]}"
+  log "ports ${port_publishes[*]} published by $pod_name-ports"
+fi
 
 extra_mcp_config=""
 if [[ -n "${EXTRA_MCP_CONFIG:-}" ]]; then
@@ -1139,8 +1198,8 @@ fi
 # tools that ignore SSL_CERT_FILE: Dart (flutter pub get) reads only /etc/pki/tls/certs/ca-bundle.crt
 # or a hashed /etc/ssl/certs; Debian-built tools expect /etc/ssl/certs/ca-certificates.crt
 cacert_mounts=(
-  -v "$CACERT_BUNDLE:/etc/pki/tls/certs/ca-bundle.crt:ro"
-  -v "$CACERT_BUNDLE:/etc/ssl/certs/ca-certificates.crt:ro"
+  -v "$ca_bundle:/etc/pki/tls/certs/ca-bundle.crt:ro"
+  -v "$ca_bundle:/etc/ssl/certs/ca-certificates.crt:ro"
 )
 
 # podman's defaults: UTC without --tz=local; an overlay upperdir can't be on the container's
@@ -1177,7 +1236,7 @@ podman run --rm "${tty_flags[@]}" \
   "${herdr_mounts[@]}" \
   -e HOME="$HOME" \
   -e ASDF_DATA_DIR="$asdf_data_dir" \
-  -e SSL_CERT_FILE="$CACERT_BUNDLE" \
+  -e SSL_CERT_FILE="$ca_bundle" \
   -e GIT_CONFIG_GLOBAL="$GIT_GLOBAL_CONFIG" \
   "${git_config_flags[@]}" \
   "${git_env_flags[@]}" \
@@ -1189,6 +1248,7 @@ podman run --rm "${tty_flags[@]}" \
   "${env_pass[@]}" \
   "${herdr_env_flags[@]}" \
   "${agent_env_flags[@]}" \
+  "${egress_env_flags[@]}" \
   "$SANDBOX_IMAGE" \
   "$NESTED_PODMAN_SETUP" "${agent_cmd[@]}" "${mcp_flags[@]}" "${agent_args[@]}"
 code=$?
