@@ -3,7 +3,6 @@ set -euo pipefail
 
 marker="${SELF_CHECK_CONTAINER_MARKER:-/run/.containerenv}"
 settings="${SELF_CHECK_SETTINGS:-/etc/claude-code/managed-settings.json}"
-socket="${SELF_CHECK_NIX_SOCKET:-/nix/var/nix/daemon-socket/socket}"
 jq="${SELF_CHECK_JQ:-jq}"
 timeout_cmd="${SELF_CHECK_TIMEOUT:-timeout}"
 
@@ -46,11 +45,11 @@ else
   missing=1
 fi
 
-if [[ -S "$socket" ]] && command -v nix > /dev/null &&
-  "$timeout_cmd" 10 nix store info --store daemon > /dev/null 2>&1; then
-  echo "info: nix daemon answering"
+if command -v nix > /dev/null &&
+  "$timeout_cmd" 10 nix store info > /dev/null 2>&1; then
+  echo "info: nix store answering"
 else
-  echo "info: nix daemon not answering"
+  echo "info: nix store not answering"
 fi
 
 exit "$missing"

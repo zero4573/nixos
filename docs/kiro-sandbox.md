@@ -21,7 +21,7 @@ Everything that doesn't depend on the agent works as in
 [claude-sandbox](./claude-sandbox.md): the pod in `aisandbox.slice`, the image
 pinned by digest, the `.git/config` and `.git/hooks` protection of every clone
 under a read-write directory, `/nix/store` and the asdf data dir read-only, the
-nix-daemon socket for untrusted nix users only, the generated `~/.tool-versions`,
+sandboxes' own nix store instead of the nix-daemon socket, the generated `~/.tool-versions`,
 git over SSH and commit signing through git-ssh-broker, sandbox-proxy's
 registries and MCP servers, the DBus notification proxy, the CA bundle and
 read-only `.obsidian/` folders, the MCP proxy (through a loopback relay: kiro's v3 engine only connects to https or localhost MCP URLs), and the [review-broker](./architecture.md#review-broker) (a

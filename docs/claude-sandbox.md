@@ -20,7 +20,6 @@ sequenceDiagram
     participant U as user
     participant L as claude-sandbox.sh
     participant P as sandbox-proxy
-    participant D as host nix-daemon
     participant C as container: claude
     U->>L: claude [args]
     L->>L: parse --add-dir, --settings, --mcp-config, path flags
@@ -30,8 +29,6 @@ sequenceDiagram
     L->>L: compute mounts from Claude settings
     L->>L: mount the managed settings (skip and warn if MANAGED_SETTINGS is unset)
     L->>L: generate ~/.tool-versions
-    L->>D: nix store info --json: is the user trusted?
-    D-->>L: trusted yes, no or unknown
     L->>C: podman run with mounts, env and PATH
     C-->>U: claude session
     U->>L: exit
@@ -83,7 +80,6 @@ warning. Lists given in the environment add to the configured ones.
 | `SANDBOX_PASS_ENV="A_* B"` | more host variables to pass in (name globs), added to `programs.<agent>Sandbox.passEnv` |
 | `SANDBOX_ADD_DIRS=/a:~/b` | more read-write directories; mounts only, the agent isn't told (tix sets it for the vault's sessions) |
 | `SANDBOX_RO_PATHS=/a:~/b` | more read-only paths, added to `programs.<agent>Sandbox.readOnlyPaths` (tix adds the model cache) |
-| `SANDBOX_NIX_DAEMON=1` | mount the nix-daemon socket when its trust can't be told |
 | `SANDBOX_TRUST_ALL=0` | kiro chats ask before running tools (claude: no effect) |
 | `SANDBOX_GIT_AUTOSIGN=0` | commits aren't signed by default; an explicit `git commit -S` still signs (tix sets it) |
 
@@ -156,32 +152,27 @@ does not cover other config keys (filters, `sshCommand`, credential helpers)
 or the user's own git in a clone made during the session; tix's host git turns
 off hooks, fsmonitor and external diff and checks pointer files.
 
-## nix-daemon socket and trust
+## nix in the sandbox
 
-`/nix/var/nix/daemon-socket` is mounted with `NIX_REMOTE=daemon`, so `nix eval`
-and `nix flake check --no-build` work inside the sandbox. The trade-off: anything
-in the sandbox can talk to the daemon as the invoking user and ask the host to
-evaluate, fetch and build. `/nix/store` itself stays read-only.
+The host's nix-daemon is not reachable from a sandbox: a daemon client can ask
+the host to fetch and build anything, outside the sandbox and around
+[egress-guard](egress-guard.md). nix runs against a store of the sandboxes'
+own instead:
 
-That is only acceptable for an untrusted nix user. The launcher asks the daemon
-(`nix store info --json`, field `trusted`) and decides:
-
-```mermaid
-flowchart TD
-    q["nix store info --json"] --> t{"trusted?"}
-    t -->|"no"| mount["mount the socket"]
-    t -->|"yes (root-equivalent)"| skip["skip, warn"]
-    t -->|"unknown"| env{"SANDBOX_NIX_DAEMON=1?"}
-    env -->|"yes"| mount
-    env -->|"no (fails closed)"| skip
-```
-
-A user in `nix.settings.trusted-users` never gets the socket: a trusted client
-can set `sandbox=false`, add sandbox paths and import unsigned paths, which is
-root on the host. The question is asked with the launcher's own nix. The
-socket directory can be overridden only for the test (`SANDBOX_TEST=1`), since
-it is mounted read-write. A client newer than the daemon is fine; if it ever
-fails on the protocol after a flake update, pin it to `osConfig.nix.package`.
+- `~/.local/share/sandbox-nix-store` is mounted read-write and is
+  `NIX_REMOTE`; `NIX_CONFIG` turns on flakes and clears `build-users-group`
+  (there is no daemon and no `nixbld` group in the container).
+- `nix eval`, `nix flake check --no-build`, `nix build` and `nix shell` work:
+  nix lays that store over the host's read-only `/nix/store` in its own mount
+  namespace, so host tools stay visible and new paths land in the private
+  store.
+- Fetches and builds run inside the sandbox, with its network (through the
+  guard when the session is guarded). Nothing reaches the host's store.
+- It starts empty and re-downloads what the host already has: about 400 MB
+  for a nixpkgs source, about 1 GB after one Go package build. Delete the
+  directory to reclaim it.
+- All sandboxes share it, so one session can put a path there that another
+  later runs. The host never reads it.
 
 ## `.tool-versions` fallback
 
@@ -298,13 +289,13 @@ flowchart TD
     c -->|"no"| e2["exit 2: not in the container"]
     c -->|"yes"| tools["ok or missing per tool on PATH"]
     tools --> set["managed settings permissions.allow equals the kill and delete rules?"]
-    set --> nix["info line: nix daemon answering or not"]
+    set --> nix["info line: nix store answering or not"]
     nix --> m{"anything missing?"}
     m -->|"no"| e0["exit 0"]
     m -->|"yes"| e1["exit 1"]
 ```
 
-- Lines are `ok:`, `missing:` or `info:`; the nix daemon is `info:` only.
+- Lines are `ok:`, `missing:` or `info:`; the nix store is `info:` only.
 - Tools: `git jj ssh-keygen kill pkill killall rg jq nix`, checked with
   `type -P` (external files only, so the bash builtin `kill` doesn't count) on
   the session's own PATH (the command has no `runtimeInputs`, so the checks are

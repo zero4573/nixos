@@ -126,7 +126,6 @@ _: {
         export SELF_CHECK_RULES=${lib.escapeShellArg (builtins.toJSON sandboxAllowRules)}
         export SELF_CHECK_CONTAINER_MARKER=/run/.containerenv
         export SELF_CHECK_SETTINGS=/etc/claude-code/managed-settings.json
-        export SELF_CHECK_NIX_SOCKET=/nix/var/nix/daemon-socket/socket
         export SELF_CHECK_JQ=${pkgs.jq}/bin/jq
         export SELF_CHECK_TIMEOUT=${pkgs.coreutils}/bin/timeout
         ${builtins.readFile ./claude-sandbox-self-check.sh}
@@ -185,7 +184,6 @@ _: {
       export SANDBOX_IMAGE=${lib.escapeShellArg cfg.image}
       export NESTED_PODMAN_SETUP=${nestedPodmanSetup}
       export NESTED_PODMAN_ENV_BIN=${nestedPodmanEnv}/bin
-      export NIX_DAEMON_SOCKET_DIR=/nix/var/nix/daemon-socket
       export SANDBOX_CONFIG_EGRESS=${cfg.egress}
       export ASDF_VM_BIN=${pkgs.asdf-vm}/bin
       export CLAUDE_GIT_UPDATE=${gitUpdate}

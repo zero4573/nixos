@@ -65,7 +65,7 @@ What the session can see and change:
     and a throwaway copy of ~/.kiro/settings, whose mcp.json is the host's
     servers plus sandbox-proxy's and programs.kiroSandbox.extraMcpServers;
     settings changed in a session are dropped at exit
-  * the CA bundle, the host nix-daemon (untrusted users only), git over SSH
+  * the CA bundle, a nix store of the sandboxes' own, git over SSH
     and commit signing through git-ssh-broker, sandbox-proxy's registries,
     and ~/.tool-versions work as in claude-sandbox (claude-sandbox --help)
   * the language servers of kiro's code tool (/code init) are on PATH
@@ -90,8 +90,6 @@ Sandbox settings (environment; the same SANDBOX_* for claude-sandbox):
                             only; tix sets it for the vault's sessions)
   SANDBOX_RO_PATHS=/a:~/b   more host paths mounted read-only at the same
                             path (added to the configured list)
-  SANDBOX_NIX_DAEMON=1      mount the nix-daemon socket when its trust
-                            can't be told
   SANDBOX_TRUST_ALL=0       chats ask before running tools (kiro's
                             default) instead of trusting them all
   SANDBOX_GIT_AUTOSIGN=0    commits and tags aren't signed unless asked
@@ -135,18 +133,13 @@ What the session can see and change follows Claude's own settings:
     force pushes (but --force-with-lease) and deletes; the user settings' denies of the allowed rules
     (rm -rf, git push) are dropped in the container (the host's settings are
     unchanged)
-  * the host nix-daemon's socket directory (/nix/var/nix/daemon-socket),
-    when it exists, with NIX_REMOTE=daemon: `nix eval` and `nix flake check
-    --no-build` work in the sandbox. Trade-off: anything in the sandbox can
-    talk to the daemon as the invoking user, so it can ask the host to
-    evaluate, fetch and build things, not just read the store; builds run
-    on the host, outside the sandbox. /nix/store itself stays read-only.
-    That is safe only for an untrusted nix user: the launcher asks the
-    daemon (`nix store info --json`) and skips the mount, with a warning,
-    when you are in nix.settings.trusted-users (root-equivalent); if it
-    can't tell, it does not mount it either (fails closed) and warns;
-    SANDBOX_NIX_DAEMON=1 mounts it anyway in that case (a known-
-    trusted user never gets it)
+  * a nix store of the sandboxes' own (~/.local/share/sandbox-nix-store,
+    NIX_REMOTE): `nix eval`, `nix flake check --no-build`, `nix build` and
+    `nix shell` run inside the sandbox, with what they fetch and build kept
+    there, laid over the host's read-only /nix/store. The host's nix-daemon
+    is not reachable: nothing the sandbox asks for is fetched or built on
+    the host, and no result reaches the host's store. All sandboxes share
+    the one store
   * git over SSH through git-ssh-broker, started on the host for the
     session: fetch and push to GitHub/Bitbucket with your host ssh setup,
     but never a branch/tag delete, a tag move or a force push (do those on
@@ -272,11 +265,6 @@ if git -C "$project_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   "$CLAUDE_GIT_UPDATE" "$project_root"
 fi
 asdf_data_dir="$HOME/.asdf"
-nix_daemon_socket_dir="$(realpath -m -- "${NIX_DAEMON_SOCKET_DIR:-/nix/var/nix/daemon-socket}")"
-if [[ "$nix_daemon_socket_dir" != /nix/var/nix/* && "${SANDBOX_TEST:-}" != 1 ]]; then
-  warn "NIX_DAEMON_SOCKET_DIR=$nix_daemon_socket_dir is outside /nix/var/nix/ (only the test may set it): ignoring it"
-  nix_daemon_socket_dir=/nix/var/nix/daemon-socket
-fi
 
 # shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
@@ -872,38 +860,13 @@ else
   fi
 fi
 
-# the host's nix.conf isn't visible in the container: CLI features come through NIX_CONFIG
-nix_mounts=()
-nix_env_flags=()
-if [[ -d "$nix_daemon_socket_dir" ]]; then
-  nix_bin=nix
-  [[ -x "${DEV_TOOLS_BIN:-}/nix" ]] && nix_bin="$DEV_TOOLS_BIN/nix"
-  nix_trusted=unknown
-  for nix_cmd in "store info" "store ping"; do
-    nix_rc=0
-    # shellcheck disable=SC2086 # the two words of the subcommand
-    nix_json="$(NIX_REMOTE=daemon NIX_CONFIG="experimental-features = nix-command flakes" \
-      timeout 5 "$nix_bin" $nix_cmd --json 2>/dev/null)" || nix_rc=$?
-    [[ "$nix_rc" == 124 ]] && break
-    [[ "$nix_rc" != 0 ]] && continue
-    nix_trusted="$(jq -r 'if .trusted == null then "unknown" elif (.trusted == 0 or .trusted == false) then "no" else "yes" end' <<< "$nix_json" 2>/dev/null)" || nix_trusted=unknown
-    [[ "$nix_trusted" != unknown ]] && break
-  done
-  case "$nix_trusted" in
-    yes) warn "not mounting the nix-daemon socket: you are a trusted nix user, which would be root on the host" ;;
-    no) :  ;;
-    *)
-      if [[ "${SANDBOX_NIX_DAEMON:-}" == 1 ]]; then
-        warn "nix-daemon: couldn't tell if you are a trusted nix user; mounting its socket because SANDBOX_NIX_DAEMON=1"
-      else
-        warn "not mounting the nix-daemon socket: couldn't tell if you are a trusted nix user; set SANDBOX_NIX_DAEMON=1 to mount it anyway"
-      fi ;;
-  esac
-  if [[ "$nix_trusted" == no || ( "$nix_trusted" == unknown && "${SANDBOX_NIX_DAEMON:-}" == 1 ) ]]; then
-    nix_mounts+=(-v "$nix_daemon_socket_dir:$nix_daemon_socket_dir")
-    nix_env_flags+=(-e NIX_REMOTE=daemon -e "NIX_CONFIG=experimental-features = nix-command flakes")
-  fi
-fi
+nix_store_dir="${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-nix-store"
+mkdir -p "$nix_store_dir"
+nix_mounts=(-v "$nix_store_dir:$nix_store_dir")
+nix_env_flags=(
+  -e "NIX_REMOTE=$nix_store_dir"
+  -e "NIX_CONFIG=experimental-features = nix-command flakes"$'\n'"build-users-group ="
+)
 
 protect_mounts=()
 agent_mounts=()

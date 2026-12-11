@@ -57,13 +57,6 @@ while [[ "$1" != -- ]]; do shift; done
 shift
 exec "$@"
 STUB
-stub nix <<'STUB'
-case "${STUB_NIX_TRUSTED:-0}" in
-  fail) exit 1 ;;
-  none) echo '{}' ;;
-  *) echo "{\"trusted\":$STUB_NIX_TRUSTED}" ;;
-esac
-STUB
 echo 'exit 0' | stub xdg-dbus-proxy
 stub sandbox-proxy <<'STUB'
 [[ -n "${STUB_PROXY:-}" ]] || exit 1
@@ -116,7 +109,6 @@ run_case() {
   XDG_RUNTIME_DIR="$root/run" \
   DBUS_SESSION_BUS_ADDRESS=disabled \
   SANDBOX_TEST="${sandbox_test:-1}" \
-  STUB_NIX_TRUSTED="${stub_nix_trusted:-0}" \
   CLAUDE_CODE=/nix/store/fake-claude \
   SANDBOX_IMAGE=fake-image \
   NESTED_PODMAN_SETUP=/nix/store/fake-setup \
@@ -137,7 +129,6 @@ run_case() {
   GIT_GLOBAL_IGNORE=/nix/store/fake-ignore \
   GIT_GLOBAL_CONFIG=/nix/store/fake-gitconfig \
   CACERT_BUNDLE="${cacert_bundle:-/nix/store/fake-ca.crt}" \
-  NIX_DAEMON_SOCKET_DIR="${nix_socket_dir:-$root/no-daemon}" \
   EXTRA_MCP_CONFIG="${extra_mcp:-}" \
   SANDBOX_AGENT="${sandbox_agent:-claude}" \
   SANDBOX_AS="${sandbox_as:-}" \
@@ -327,48 +318,13 @@ else
   fail "merged .tool-versions: $(cat "$root/out-hostfile/tool-versions.copy" 2>&1)"
 fi
 
-new_home daemon
-mkdir -p "$root/daemon-socket"
-nix_socket_dir="$root/daemon-socket" run_case daemon
-assert_mount daemon "$root/daemon-socket:$root/daemon-socket" "the nix-daemon socket dir is mounted"
-if grep -qxF 'NIX_CONFIG=experimental-features = nix-command flakes' "$root/out-daemon/run.args"; then ok "NIX_CONFIG enables flakes"; else fail "NIX_CONFIG missing"; fi
-if grep -qx 'NIX_REMOTE=daemon' "$root/out-daemon/run.args"; then ok "NIX_REMOTE=daemon is set"; else fail "NIX_REMOTE=daemon missing"; fi
-new_home nodaemon
-run_case nodaemon
-assert_no_mount nodaemon "$root/no-daemon:$root/no-daemon" "no nix-daemon mount without the socket dir"
-if grep -q NIX_REMOTE "$root/out-nodaemon/run.args"; then fail "NIX_REMOTE set without the daemon"; else ok "no NIX_REMOTE without the daemon"; fi
-
-new_home trusted
-stub_nix_trusted=1 nix_socket_dir="$root/daemon-socket" run_case trusted
-assert_no_mount trusted "$root/daemon-socket:$root/daemon-socket" "no nix-daemon mount for a trusted nix user"
-if grep -q 'trusted nix user' "$root/out-trusted/stderr"; then ok "trusted nix user: warns"; else fail "no warning for a trusted nix user"; fi
-if grep -q NIX_REMOTE "$root/out-trusted/run.args"; then fail "NIX_REMOTE set for a trusted nix user"; else ok "trusted: no NIX_REMOTE"; fi
-for answer in none fail; do
-  new_home "unknown-$answer"
-  SANDBOX_QUIET=1 stub_nix_trusted=$answer nix_socket_dir="$root/daemon-socket" run_case "unknown-$answer"
-  assert_no_mount "unknown-$answer" "$root/daemon-socket:$root/daemon-socket" "nix answer '$answer': no daemon mount (fail closed)"
-  if grep -q "couldn't tell" "$root/out-unknown-$answer/stderr"; then ok "nix answer '$answer': warned under QUIET"; else fail "nix answer '$answer': no warning"; fi
-  if grep -q NIX_REMOTE "$root/out-unknown-$answer/run.args"; then fail "NIX_REMOTE set for unknown trust"; else ok "unknown $answer: no NIX_REMOTE"; fi
-done
-new_home forced
-SANDBOX_NIX_DAEMON=1 stub_nix_trusted=none nix_socket_dir="$root/daemon-socket" run_case forced
-assert_mount forced "$root/daemon-socket:$root/daemon-socket" "unknown trust with SANDBOX_NIX_DAEMON=1: mounted"
-new_home forcedtrusted
-SANDBOX_NIX_DAEMON=1 stub_nix_trusted=1 nix_socket_dir="$root/daemon-socket" run_case forcedtrusted
-assert_no_mount forcedtrusted "$root/daemon-socket:$root/daemon-socket" "trusted user with SANDBOX_NIX_DAEMON=1: still not mounted"
-new_home falsetrusted
-stub_nix_trusted=false nix_socket_dir="$root/daemon-socket" run_case falsetrusted
-assert_mount falsetrusted "$root/daemon-socket:$root/daemon-socket" "trusted:false: mounted"
-if grep -q "couldn't tell" "$root/out-falsetrusted/stderr"; then fail "trusted:false reported as unknown"; else ok "trusted:false: no 'couldn't tell'"; fi
-
-new_home escape
-sandbox_test=0 nix_socket_dir="/nix/var/nix/../../tmp" run_case escape
-assert_no_mount escape "/tmp:/tmp" "a .. escape from /nix/var/nix/ is refused"
-
-new_home outside
-sandbox_test=0 nix_socket_dir="$root/daemon-socket" run_case outside
-assert_no_mount outside "$root/daemon-socket:$root/daemon-socket" "a NIX_DAEMON_SOCKET_DIR outside /nix/var/nix/ is refused"
-if grep -q 'outside /nix/var/nix/' "$root/out-outside/stderr"; then ok "the refusal warns"; else fail "no warning for the refused dir"; fi
+new_home nixstore
+run_case nixstore
+nix_store="$home/.local/share/sandbox-nix-store"
+assert_mount nixstore "$nix_store:$nix_store" "the sandboxes' nix store is mounted"
+assert_env nixstore "NIX_REMOTE=$nix_store" "nix uses the sandboxes' store"
+if grep -q daemon-socket "$root/out-nixstore/run.args"; then fail "the nix-daemon socket is mounted"; else ok "no nix-daemon socket in the sandbox"; fi
+if grep -qx 'build-users-group =' "$root/out-nixstore/run.args"; then ok "nix builds without the daemon's build users"; else fail "NIX_CONFIG: $(grep -A1 '^NIX_CONFIG' "$root/out-nixstore/run.args")"; fi
 
 new_home inhome
 cd "$home"

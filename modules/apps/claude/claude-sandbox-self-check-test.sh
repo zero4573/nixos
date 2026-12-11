@@ -21,7 +21,6 @@ export SELF_CHECK_TOOLS="git jj ssh-keygen kill pkill killall rg jq nix"
 export SELF_CHECK_RULES='["Bash(kill:*)","Bash(pkill:*)","Bash(killall:*)"]'
 export SELF_CHECK_CONTAINER_MARKER="$root/containerenv"
 export SELF_CHECK_SETTINGS="$root/managed-settings.json"
-export SELF_CHECK_NIX_SOCKET="$root/no-socket"
 touch "$SELF_CHECK_CONTAINER_MARKER"
 good='{"permissions":{"allow":["Bash(killall:*)","Bash(kill:*)","Bash(pkill:*)"]}}'
 echo "$good" > "$SELF_CHECK_SETTINGS"

@@ -45,7 +45,7 @@ flowchart LR
     claude["claude / claude-sandbox launcher"] -->|"podman run"| container["sandbox container: claude, nested podman"]
     claude -->|"sandbox-proxy start"| proxy["sandbox-proxy: registry and MCP brokers"]
     container -->|"credential-free URLs"| proxy
-    container -->|"read-only mounts"| host["host: /nix/store, asdf installs, nix-daemon socket"]
+    container -->|"read-only mounts"| host["host: /nix/store, asdf installs; a nix store of the sandboxes' own"]
     proxy -->|"1Password"| secrets["real credentials"]
     asdf["asdf-gcroots unit"] -->|"GC roots"| host
 ```
