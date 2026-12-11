@@ -50,6 +50,7 @@ type guard struct {
 	authority *authority
 	logOnly   bool
 	journal   *journal
+	ledger    *ledger
 	transport http.RoundTripper
 	dial      func(network, address string) (net.Conn, error)
 }
@@ -65,6 +66,7 @@ func newGuard(cfg config, authority *authority, out io.Writer, logOnly bool) (*g
 		authority: authority,
 		logOnly:   logOnly,
 		journal:   &journal{out: out},
+		ledger:    newLedger(),
 		transport: &http.Transport{
 			DialContext:           dialer.DialContext,
 			ForceAttemptHTTP2:     true,
@@ -79,6 +81,10 @@ func newGuard(cfg config, authority *authority, out io.Writer, logOnly bool) (*g
 func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
 		g.connect(w, r)
+		return
+	}
+	if !r.URL.IsAbs() && r.Method == http.MethodGet && r.URL.Path == refusalsPath {
+		g.serveRefusals(w, r)
 		return
 	}
 	if !r.URL.IsAbs() || r.URL.Scheme != "http" {
@@ -107,7 +113,11 @@ func (g *guard) forward(w http.ResponseWriter, r *http.Request, scheme, hostport
 	}
 	g.journal.record(entry{Action: action, Rule: verdict.rule, Method: r.Method, Host: hostport, Path: r.URL.Path, Reason: verdict.reason})
 	if action == "deny" {
-		http.Error(w, "egress-guard: "+verdict.reason+" (the user allows a host with: sandbox-proxy egress-allow add "+host+")", http.StatusForbidden)
+		unblock := g.policy.unblock(host)
+		if !g.policy.isQuiet(host) {
+			g.ledger.note(hostOnly(r.RemoteAddr), refusal{Method: r.Method, Host: strings.ToLower(host), Rule: verdict.rule, Reason: verdict.reason, Unblock: unblock})
+		}
+		http.Error(w, refusalBody(verdict.reason, unblock), http.StatusForbidden)
 		return
 	}
 	proxy := &httputil.ReverseProxy{

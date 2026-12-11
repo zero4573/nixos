@@ -17,6 +17,7 @@ type config struct {
 	FullAccess     []string `json:"fullAccess"`
 	PathAccess     []string `json:"pathAccess"`
 	GitFetchHosts  []string `json:"gitFetchHosts"`
+	QuietHosts     []string `json:"quietHosts"`
 	MaxURLBytes    int      `json:"maxUrlBytes"`
 	MaxHeaderBytes int      `json:"maxHeaderBytes"`
 }
@@ -91,6 +92,7 @@ type policy struct {
 	fullAccess     []hostPattern
 	pathAccess     []pathGrant
 	gitFetchHosts  []hostPattern
+	quietHosts     []hostPattern
 	maxURLBytes    int
 	maxHeaderBytes int
 }
@@ -117,6 +119,13 @@ func newPolicy(cfg config) (*policy, error) {
 		}
 		p.gitFetchHosts = append(p.gitFetchHosts, pattern)
 	}
+	for _, entry := range cfg.QuietHosts {
+		pattern, err := parseHostPattern(entry)
+		if err != nil {
+			return nil, fmt.Errorf("quietHosts: %w", err)
+		}
+		p.quietHosts = append(p.quietHosts, pattern)
+	}
 	for _, entry := range cfg.PathAccess {
 		grant, err := parsePathGrant(entry)
 		if err != nil {
@@ -138,6 +147,19 @@ func matchesAny(patterns []hostPattern, host string) bool {
 
 func (p *policy) hasFullAccess(host string) bool {
 	return matchesAny(p.fullAccess, strings.ToLower(host))
+}
+
+func (p *policy) isQuiet(host string) bool {
+	return matchesAny(p.quietHosts, strings.ToLower(host))
+}
+
+func (p *policy) unblock(host string) string {
+	host = strings.ToLower(host)
+	wholeHost := fmt.Sprintf("`sandbox-proxy egress-allow add %s` lets every sandbox send anything to %s", host, host)
+	if matchesAny(p.gitFetchHosts, host) {
+		return fmt.Sprintf("`sandbox-proxy push-owner add git@%s:<owner>` allows every method under https://%s/<owner>/ and pushes to it, while %s, every account on it included", host, host, wholeHost)
+	}
+	return wholeHost
 }
 
 type verdict struct {

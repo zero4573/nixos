@@ -910,6 +910,8 @@ for v in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; do
   assert_env guarded "$v=http://egress-guard:3128" "guarded: $v"
 done
 assert_env guarded "NO_PROXY=localhost,127.0.0.1,::1,registry-proxy,mcp-proxy,egress-guard,artifactory.example.com" "guarded: NO_PROXY keeps the local proxies direct"
+assert_env guarded "DISABLE_TELEMETRY=1" "guarded: Claude sends no telemetry for the guard to refuse"
+assert_env guarded "DISABLE_ERROR_REPORTING=1" "guarded: Claude sends no error reports for the guard to refuse"
 guarded_bundle="$(envs guarded | sed -n 's/^SSL_CERT_FILE=//p')"
 assert_env guarded "NODE_EXTRA_CA_CERTS=$guarded_bundle" "guarded: node trusts the bundle"
 assert_mount guarded "$guarded_bundle:/etc/ssl/certs/ca-certificates.crt:ro" "guarded: the bundle with the guard's CA is the system bundle"

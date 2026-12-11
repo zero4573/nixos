@@ -1,6 +1,14 @@
-_: {
+{ self, ... }: {
   flake.homeModules.claudeSandbox = { pkgs, lib, config, ... }:
   let
+    egressRefusalHook = {
+      matcher = "Bash";
+      hooks = [{
+        type = "command";
+        command = "${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.egress-guard} claude-hook";
+        timeout = 10;
+      }];
+    };
     cfg = config.programs.claudeSandbox;
     nestedPodmanEnv = pkgs.buildEnv {
       name = "claude-sandbox-nested-podman";
@@ -177,6 +185,8 @@ _: {
             timeout = 10;
           }];
         }];
+        hooks.PostToolUse = [ egressRefusalHook ];
+        hooks.PostToolUseFailure = [ egressRefusalHook ];
       });
 
     launcherInputs = [ pkgs.podman pkgs.systemd pkgs.xdg-dbus-proxy pkgs.coreutils pkgs.jq pkgs.git pkgs.gnused pkgs.libnotify ];

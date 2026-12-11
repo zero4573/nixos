@@ -16,12 +16,39 @@ no way to send it. A session is behind it when launched with
 | `HTTPS_PROXY`, `HTTP_PROXY` (both cases) = `sandbox-proxy sandbox-egress-proxy`, set after the passed-through variables | `log` uses the port that refuses nothing |
 | `NO_PROXY` = localhost, registry-proxy, mcp-proxy, egress-guard, the Artifactory host | packages and MCP servers keep going through their own proxies, which hold the credentials |
 | the CA bundle plus the guard's authority replaces the bundle (`SSL_CERT_FILE`, `/etc/ssl/certs`, `/etc/pki`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `REQUESTS_CA_BUNDLE`, `NIX_SSL_CERT_FILE`) | the guard decrypts HTTPS to see the method |
+| `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` | Claude Code's own telemetry and error reports are POSTs the guard would refuse on every run |
 | `SANDBOX_PORTS` are published by a container `<pod>-ports` (`sandbox-proxy port-relay`, the guard binary's `relay`) on `sandbox-egress-out` and `sandbox-egress` | a pod on an internal network cannot publish ports; the relay forwards host connections to the same port of the pod and is removed with it |
 
 Start with `SANDBOX_EGRESS=log`, work as usual, then read what `enforce` would
 have refused: `podman logs egress-guard | jq -r 'select(.action == "would-deny") | .host' | sort | uniq -c`.
 Add a host that is needed with `sandbox-proxy egress-allow add <host>`; it
 applies at once.
+
+### A refusal reaches the agent
+
+Most tools print only `403 Forbidden` and drop the body that says why. So the
+guard keeps what it refused for each session (by the pod's address on
+`sandbox-egress`, at most 50 distinct method, host and rule per session, in
+memory) and hands it out once at `http://egress-guard:3128/refusals`, to the
+session that was refused and no other.
+
+A managed Claude hook (`egress-guard claude-hook`, after every Bash call,
+`PostToolUse` and `PostToolUseFailure`) asks for it in an `enforce` session and
+adds what was refused to the agent's context: the request, the command the
+user runs on the host to allow it (`sandbox-proxy egress-allow add <host>`,
+and for a forge `sandbox-proxy push-owner add git@<host>:<owner>` first), and
+that the agent stops and asks instead of retrying or finding another route.
+The 403 body says the same, for a tool that prints it.
+
+- A session's sub-agents and background commands share its address: a refusal
+  is reported after the next Bash call of any of them, not always the one
+  that caused it.
+- `quietHosts` are refused and logged but not reported: Claude Code's Datadog
+  intake hosts and `mcp-proxy.anthropic.com`, which no command of the agent
+  asked for.
+- A `log` session is told nothing, since nothing fails. Kiro has no hook and
+  sees only the 403 body.
+- A rule change restarts the guard, which forgets what it had not reported.
 
 Known gaps of a guarded session:
 
@@ -73,6 +100,7 @@ and an unchanged list restarts nothing:
   `https://github.com/zero4573/`; `ssh.bitbucket.org` maps to `bitbucket.org`.
 - `gitFetchHosts`: github.com, gitlab.com, bitbucket.org and the push owners'
   hosts.
+- `quietHosts`: the hosts whose refusals are not reported to the session.
 
 Artifactory and the MCP upstreams need no entry: a sandbox reaches them
 through registry-proxy and mcp-proxy, which hold their credentials. The
@@ -88,7 +116,7 @@ only and mounted into the guard container alone.
 | any method under a `pathAccess` entry (`github.com/zero4573`) | forwarded; the entry is a host and a whole path component, so `github.com/zero4573x` and another host are outside it |
 | `POST .../git-upload-pack` with git's content type to a `gitFetchHosts` host | forwarded, so `git clone` and `git fetch` over HTTPS work from the forges |
 | `GET` and `HEAD` to anywhere | forwarded when it has no body, is no connection upgrade, and its URL and headers are under `maxUrlBytes` (4096) and `maxHeaderBytes` (16384) |
-| anything else | 403 naming `sandbox-proxy egress-allow add <host>`, and nothing reaches the site |
+| anything else | 403 naming `sandbox-proxy egress-allow add <host>`, nothing reaches the site, and the session is told (above) |
 
 A `*.domain` entry covers every subdomain and not the domain itself. A path
 that holds `;`, `\`, `..` or an encoded dot, slash, backslash, semicolon or

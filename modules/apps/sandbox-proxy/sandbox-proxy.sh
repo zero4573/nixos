@@ -28,6 +28,7 @@ EGRESS_ALLOW_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/egress-allo
 EGRESS_CA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-proxy/egress-ca"
 EGRESS_BUILT_IN_HOSTS='["api.anthropic.com","console.anthropic.com","platform.claude.com","claude.ai"]'
 EGRESS_FORGES='["github.com","gitlab.com","bitbucket.org"]'
+EGRESS_QUIET_HOSTS='["http-intake.logs.us5.datadoghq.com","browser-intake-us5-datadoghq.com","mcp-proxy.anthropic.com"]'
 
 usage() {
   cat >&2 <<'USAGE'
@@ -821,7 +822,7 @@ cmd_egress_allow() {
 
 egress_guard_config_json() {
   jq -n --arg listen ":$EGRESS_PORT" --arg logOnlyListen ":$EGRESS_LOG_ONLY_PORT" \
-    --argjson builtIn "$EGRESS_BUILT_IN_HOSTS" --argjson forges "$EGRESS_FORGES" \
+    --argjson builtIn "$EGRESS_BUILT_IN_HOSTS" --argjson forges "$EGRESS_FORGES" --argjson quiet "$EGRESS_QUIET_HOSTS" \
     --argjson allowed "$(egress_allowed_hosts | jq -R . | jq -s .)" \
     --argjson owners "$(cmd_sandbox_push_owners | jq -R . | jq -s .)" '
     def https_host: {"ssh.bitbucket.org": "bitbucket.org", "ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}[.] // .;
@@ -830,7 +831,8 @@ egress_guard_config_json() {
        caCert: "/etc/egress-guard/ca/ca.crt", caKey: "/etc/egress-guard/ca/ca.key",
        fullAccess: ($builtIn + $allowed | unique),
        pathAccess: ($grants | map(.host + "/" + .path)),
-       gitFetchHosts: ($forges + ($grants | map(.host)) | unique)}'
+       gitFetchHosts: ($forges + ($grants | map(.host)) | unique),
+       quietHosts: $quiet}'
 }
 
 ensure_egress_ca() {

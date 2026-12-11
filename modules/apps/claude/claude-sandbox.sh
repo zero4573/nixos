@@ -354,6 +354,7 @@ if [[ "$egress_mode" != off ]]; then
     egress_env_flags+=(-e "$proxy_var=$egress_proxy")
   done
   egress_env_flags+=(-e "NO_PROXY=$no_proxy" -e "no_proxy=$no_proxy" -e "SANDBOX_EGRESS=$egress_mode")
+  egress_env_flags+=(-e DISABLE_TELEMETRY=1 -e DISABLE_ERROR_REPORTING=1)
   for ca_var in NODE_EXTRA_CA_CERTS CURL_CA_BUNDLE GIT_SSL_CAINFO REQUESTS_CA_BUNDLE NIX_SSL_CERT_FILE; do
     egress_env_flags+=(-e "$ca_var=$ca_bundle")
   done
