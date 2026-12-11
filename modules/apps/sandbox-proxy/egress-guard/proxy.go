@@ -54,7 +54,7 @@ type guard struct {
 	dial      func(network, address string) (net.Conn, error)
 }
 
-func newGuard(cfg config, authority *authority, out io.Writer) (*guard, error) {
+func newGuard(cfg config, authority *authority, out io.Writer, logOnly bool) (*guard, error) {
 	policy, err := newPolicy(cfg)
 	if err != nil {
 		return nil, err
@@ -63,7 +63,7 @@ func newGuard(cfg config, authority *authority, out io.Writer) (*guard, error) {
 	return &guard{
 		policy:    policy,
 		authority: authority,
-		logOnly:   cfg.LogOnly,
+		logOnly:   logOnly,
 		journal:   &journal{out: out},
 		transport: &http.Transport{
 			DialContext:           dialer.DialContext,

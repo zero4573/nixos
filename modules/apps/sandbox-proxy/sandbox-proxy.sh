@@ -16,14 +16,28 @@ MCP_HOST_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-host.json"
 SSH_LOGIN_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/ssh-login-keys.json"
 PUSH_OWNERS_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/push-owners.json"
 
+EGRESS_NETWORK_NAME="sandbox-egress"
+EGRESS_NETWORK_SUBNET="172.30.97.0/24"
+EGRESS_GUARD_IP="172.30.97.2"
+EGRESS_REGISTRY_PROXY_IP="172.30.97.3"
+EGRESS_OUT_NETWORK_NAME="sandbox-egress-out"
+EGRESS_OUT_NETWORK_SUBNET="172.30.96.0/24"
+EGRESS_PORT=3128
+EGRESS_LOG_ONLY_PORT=3129
+EGRESS_ALLOW_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/egress-allow.json"
+EGRESS_CA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-proxy/egress-ca"
+EGRESS_BUILT_IN_HOSTS='["api.anthropic.com","console.anthropic.com","platform.claude.com","claude.ai"]'
+EGRESS_FORGES='["github.com","gitlab.com","bitbucket.org"]'
+
 usage() {
   cat >&2 <<'USAGE'
 Usage:
   sandbox-proxy host-login <host> --npm-repo <repo> --go-repo <repo> --docker-repo <repo> [--maven-repo <repo>]
-  sandbox-proxy start [registry|mcp]   (default: every configured service;
-                                        reuses proxies already running with
-                                        the same config)
-  sandbox-proxy restart [registry|mcp] (recreate them, re-reading 1Password,
+  sandbox-proxy start [registry|mcp|egress]   (default: every configured registry
+                                        and MCP service; reuses proxies already
+                                        running with the same config; egress
+                                        starts only when named)
+  sandbox-proxy restart [registry|mcp|egress] (recreate them, re-reading 1Password,
                                         e.g. after rotating a credential)
   sandbox-proxy stop
   sandbox-proxy prune [--days N]   (drop npm-cache tarballs unused for N days, default 60)
@@ -35,7 +49,8 @@ Usage:
   sandbox-proxy sandbox-maven-settings
   sandbox-proxy sandbox-maven-repo-url
   sandbox-proxy sandbox-gradle-init
-  sandbox-proxy sandbox-extra-host
+  sandbox-proxy sandbox-extra-host [--egress]   (--egress: registry-proxy's address on
+                                                 the sandbox-egress network)
   sandbox-proxy mcp add <name> --url <url> --op-item <1password item> [--auth basic|bearer]
   sandbox-proxy mcp remove <name>
   sandbox-proxy mcp list
@@ -53,6 +68,13 @@ Usage:
   sandbox-proxy push-owner remove <git@host:owner[/repo]>
   sandbox-proxy push-owner list
   sandbox-proxy sandbox-push-owners   (one per line; used by claude-sandbox)
+  sandbox-proxy egress-allow add <host|*.domain>   (every method to that host from a
+                                                sandbox behind egress-guard, untouched)
+  sandbox-proxy egress-allow remove <host|*.domain>
+  sandbox-proxy egress-allow list
+  sandbox-proxy sandbox-egress-proxy [log]   (the proxy URL a guarded sandbox uses;
+                                              log: the port that refuses nothing)
+  sandbox-proxy sandbox-egress-ca   (path of the guard's CA certificate, created once)
 USAGE
 }
 
@@ -129,16 +151,26 @@ op_get_artifactory_creds() {
 }
 
 ensure_network() {
-  local name="$1" subnet="$2" existing_subnet
+  local internal=false create_flags=()
+  if [ "$1" = --internal ]; then
+    internal=true
+    create_flags=(--internal)
+    shift
+  fi
+  local name="$1" subnet="$2" existing
   shift 2
   if podman network exists "$name"; then
-    existing_subnet="$(podman network inspect "$name" --format '{{(index .Subnets 0).Subnet}}' 2>/dev/null || true)"
-    if [ "$existing_subnet" != "$subnet" ]; then
+    existing="$(podman network inspect "$name" --format '{{(index .Subnets 0).Subnet}} {{.Internal}}' 2>/dev/null || true)"
+    if [ "$existing" != "$subnet $internal" ]; then
       podman rm -f "$@" >/dev/null 2>&1 || true
       podman network rm "$name" >/dev/null 2>&1 || true
     fi
   fi
-  podman network exists "$name" || podman network create --subnet "$subnet" "$name" >/dev/null
+  podman network exists "$name" || podman network create "${create_flags[@]}" --subnet "$subnet" "$name" >/dev/null
+}
+
+ensure_egress_network() {
+  ensure_network --internal "$EGRESS_NETWORK_NAME" "$EGRESS_NETWORK_SUBNET" egress-guard registry-proxy mcp-proxy
 }
 
 discover_config() {
@@ -282,7 +314,7 @@ cmd_host_login() {
 
 cmd_start() {
   local only="${1:-}" started=0
-  if [ -n "$only" ] && [ "$only" != registry ] && [ "$only" != mcp ]; then
+  if [ -n "$only" ] && [ "$only" != registry ] && [ "$only" != mcp ] && [ "$only" != egress ]; then
     usage
     exit 1
   fi
@@ -298,6 +330,10 @@ cmd_start() {
     fi
   fi
   trap 'flock -u 8 2>/dev/null || true' EXIT
+  if [ "$only" = egress ]; then
+    start_egress
+    return 0
+  fi
   if [ "$only" != mcp ] && cmd_configured; then
     start_registry
     started=1
@@ -337,14 +373,14 @@ start_registry() {
   fi
 
   ensure_network "$NETWORK_NAME" "$NETWORK_SUBNET" registry-proxy registry-cache npm-proxy
+  ensure_egress_network
   mkdir -p "$CACHE_DIR"
 
   podman run -d --replace 8>&- \
     --label "$FINGERPRINT_LABEL=$fp" \
     --name registry-proxy \
-    --network "$NETWORK_NAME" \
-    --network-alias registry-proxy \
-    --ip "$REGISTRY_PROXY_IP" \
+    --network "$NETWORK_NAME:ip=$REGISTRY_PROXY_IP,alias=registry-proxy" \
+    --network "$EGRESS_NETWORK_NAME:ip=$EGRESS_REGISTRY_PROXY_IP,alias=registry-proxy" \
     -e ARTIFACTORY_HOST="$ARTIFACTORY_HOST" \
     -e ARTIFACTORY_BASIC_AUTH="$auth_b64" \
     -e NPM_STRIP_PREFIX="$npm_strip_prefix" \
@@ -412,12 +448,13 @@ cmd_prune() {
 }
 
 cmd_stop() {
-  podman rm -f registry-proxy registry-cache npm-proxy mcp-proxy 2>/dev/null || true
+  podman rm -f registry-proxy registry-cache npm-proxy mcp-proxy egress-guard 2>/dev/null || true
 }
 
 cmd_status() {
   podman ps --filter "network=$NETWORK_NAME"
   podman ps --filter "network=$MCP_NETWORK_NAME" --noheading
+  podman ps --filter "name=^egress-guard$" --noheading
 }
 
 cmd_configured() {
@@ -442,7 +479,11 @@ cmd_sandbox_extra_host() {
     echo "sandbox-proxy: no registry configured (run host-login first)" >&2
     exit 1
   fi
-  echo "$ARTIFACTORY_HOST:$REGISTRY_PROXY_IP"
+  if [ "${1:-}" = --egress ]; then
+    echo "$ARTIFACTORY_HOST:$EGRESS_REGISTRY_PROXY_IP"
+  else
+    echo "$ARTIFACTORY_HOST:$REGISTRY_PROXY_IP"
+  fi
 }
 
 cmd_sandbox_goproxy() {
@@ -719,6 +760,113 @@ cmd_sandbox_push_owners() {
   done < <(push_owners_config_json | jq -r '.[]')
 }
 
+egress_allow_config_json() {
+  if [ -s "$EGRESS_ALLOW_CONFIG" ]; then cat "$EGRESS_ALLOW_CONFIG"; else echo '[]'; fi
+}
+
+valid_egress_host() {
+  [[ "$1" =~ ^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] && [[ "$1" != \*.*([!.]) ]]
+}
+
+save_egress_allow() {
+  mkdir -p "$(dirname "$EGRESS_ALLOW_CONFIG")"
+  printf '%s\n' "$1" > "$EGRESS_ALLOW_CONFIG.tmp"
+  mv "$EGRESS_ALLOW_CONFIG.tmp" "$EGRESS_ALLOW_CONFIG"
+}
+
+egress_allowed_hosts() {
+  local host
+  while IFS= read -r host; do
+    if valid_egress_host "$host"; then printf '%s\n' "$host"; fi
+  done < <(egress_allow_config_json | jq -r '.[]')
+}
+
+cmd_egress_allow() {
+  local sub="${1:-}" host="${2:-}"
+  host="${host,,}"
+  case "$sub" in
+    add|remove)
+      if ! valid_egress_host "$host"; then
+        echo "sandbox-proxy: egress-allow $sub requires a host name or *.<domain> (no scheme, port or path)" >&2
+        exit 1
+      fi
+      ;;&
+    add)
+      save_egress_allow "$(egress_allow_config_json | jq --arg h "$host" '(. + [$h]) | unique')"
+      echo "sandbox-proxy: guarded sandboxes may send anything to $host (applied by the next sandbox start)"
+      ;;
+    remove)
+      save_egress_allow "$(egress_allow_config_json | jq --arg h "$host" 'map(select(. != $h))')"
+      echo "sandbox-proxy: removed $host from the egress hosts (applied by the next sandbox start)"
+      ;;
+    list) egress_allowed_hosts ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+egress_guard_config_json() {
+  jq -n --arg listen ":$EGRESS_PORT" --arg logOnlyListen ":$EGRESS_LOG_ONLY_PORT" \
+    --argjson builtIn "$EGRESS_BUILT_IN_HOSTS" --argjson forges "$EGRESS_FORGES" \
+    --argjson allowed "$(egress_allowed_hosts | jq -R . | jq -s .)" \
+    --argjson owners "$(cmd_sandbox_push_owners | jq -R . | jq -s .)" '
+    def https_host: {"ssh.bitbucket.org": "bitbucket.org", "ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}[.] // .;
+    ($owners | map(capture("^git@(?<host>[^:]+):(?<path>.+)$") | .host |= (ascii_downcase | https_host))) as $grants
+    | {listen: $listen, logOnlyListen: $logOnlyListen,
+       caCert: "/etc/egress-guard/ca/ca.crt", caKey: "/etc/egress-guard/ca/ca.key",
+       fullAccess: ($builtIn + $allowed | unique),
+       pathAccess: ($grants | map(.host + "/" + .path)),
+       gitFetchHosts: ($forges + ($grants | map(.host)) | unique)}'
+}
+
+ensure_egress_ca() {
+  : "${EGRESS_GUARD:?sandbox-proxy: EGRESS_GUARD is unset (run the sandbox-proxy package, not the script)}"
+  "$EGRESS_GUARD" init-ca "$EGRESS_CA_DIR"
+}
+
+cmd_sandbox_egress_ca() {
+  ensure_egress_ca
+  echo "$EGRESS_CA_DIR/ca.crt"
+}
+
+cmd_sandbox_egress_proxy() {
+  if [ "${1:-}" = log ]; then
+    echo "http://egress-guard:$EGRESS_LOG_ONLY_PORT"
+  else
+    echo "http://egress-guard:$EGRESS_PORT"
+  fi
+}
+
+start_egress() {
+  local config guard_config fp
+  ensure_egress_ca
+  config="$(egress_guard_config_json)"
+  mkdir -p "$RUNTIME_DIR"
+  guard_config="$RUNTIME_DIR/egress-guard.json"
+  fp="$(fingerprint "$config" "$EGRESS_GUARD" "$(cat "$EGRESS_CA_DIR/ca.crt")")"
+  if [ -s "$guard_config" ] && containers_current "$fp" egress-guard; then
+    echo "sandbox-proxy: egress guard already running"
+    return 0
+  fi
+  printf '%s\n' "$config" > "$guard_config.tmp"
+  mv "$guard_config.tmp" "$guard_config"
+
+  ensure_egress_network
+  ensure_network "$EGRESS_OUT_NETWORK_NAME" "$EGRESS_OUT_NETWORK_SUBNET" egress-guard
+
+  podman run -d --replace 8>&- \
+    --label "$FINGERPRINT_LABEL=$fp" \
+    --name egress-guard \
+    --network "$EGRESS_OUT_NETWORK_NAME" \
+    --network "$EGRESS_NETWORK_NAME:ip=$EGRESS_GUARD_IP,alias=egress-guard" \
+    -v "$EGRESS_GUARD:/usr/local/bin/egress-guard:ro" \
+    -v "$guard_config:/etc/egress-guard.json:ro" \
+    -v "$EGRESS_CA_DIR:/etc/egress-guard/ca:ro" \
+    --entrypoint /usr/local/bin/egress-guard \
+    "$CADDY_IMAGE" -config /etc/egress-guard.json >/dev/null
+
+  echo "sandbox-proxy: egress guard started ($(jq -r '.fullAccess | length' <<< "$config") full-access hosts, $(jq -r '.pathAccess | length' <<< "$config") push-owner paths)"
+}
+
 cmd_mcp_configured() {
   [ "$(mcp_config_json | jq 'length')" -gt 0 ]
 }
@@ -769,12 +917,13 @@ start_mcp() {
   done
 
   ensure_network "$MCP_NETWORK_NAME" "$MCP_NETWORK_SUBNET" mcp-proxy
+  ensure_egress_network
 
   podman run -d --replace 8>&- \
     --label "$FINGERPRINT_LABEL=$fp" \
     --name mcp-proxy \
-    --network "$MCP_NETWORK_NAME" \
-    --network-alias mcp-proxy \
+    --network "$MCP_NETWORK_NAME:alias=mcp-proxy" \
+    --network "$EGRESS_NETWORK_NAME:alias=mcp-proxy" \
     -p "127.0.0.1:$MCP_HOST_PORT:$MCP_PROXY_PORT" \
     "${env_flags[@]}" \
     -v "$MCP_GUARD:/usr/local/bin/mcp-guard:ro" \
@@ -817,7 +966,7 @@ case "${1:-}" in
   sandbox-maven-settings) cmd_sandbox_maven_settings ;;
   sandbox-maven-repo-url) cmd_sandbox_maven_repo_url ;;
   sandbox-gradle-init) cmd_sandbox_gradle_init ;;
-  sandbox-extra-host) cmd_sandbox_extra_host ;;
+  sandbox-extra-host) shift; cmd_sandbox_extra_host "$@" ;;
   mcp) shift; cmd_mcp "$@" ;;
   mcp-configured) cmd_mcp_configured ;;
   sandbox-mcp-config) cmd_sandbox_mcp_config ;;
@@ -826,5 +975,8 @@ case "${1:-}" in
   sandbox-ssh-login-keys) shift; cmd_sandbox_ssh_login_keys "$@" ;;
   push-owner) shift; cmd_push_owner "$@" ;;
   sandbox-push-owners) cmd_sandbox_push_owners ;;
+  egress-allow) shift; cmd_egress_allow "$@" ;;
+  sandbox-egress-proxy) shift; cmd_sandbox_egress_proxy "$@" ;;
+  sandbox-egress-ca) cmd_sandbox_egress_ca ;;
   *) usage; exit 1 ;;
 esac

@@ -17,9 +17,31 @@ case "$1" in
       case "$1" in --label) echo "${2#*=}" > "$STUB_STATE/label"; shift ;; esac
       shift
     done ;;
-  network) [ "$2" != inspect ] || echo 172.30.98.0/24 ;;
+  network)
+    case "$2" in
+      exists) [ -f "$STUB_STATE/network.$3" ] ;;
+      inspect) cat "$STUB_STATE/network.$3" ;;
+      rm) rm -f "$STUB_STATE/network.${!#}" ;;
+      create)
+        echo "$*" >> "$STUB_STATE/networks"
+        internal=false
+        [[ " $* " != *" --internal "* ]] || internal=true
+        while [ $# -gt 1 ]; do
+          [ "$1" != --subnet ] || subnet="$2"
+          shift
+        done
+        echo "$subnet $internal" > "$STUB_STATE/network.$1" ;;
+    esac ;;
 esac
 STUB
+cat > "$tmp/bin/egress-guard-stub" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = init-ca ] || exit 1
+mkdir -p "$2"
+[ -f "$2/ca.crt" ] || echo "authority $RANDOM$RANDOM" > "$2/ca.crt"
+touch "$2/ca.key"
+STUB
+chmod +x "$tmp/bin/egress-guard-stub"
 cat > "$tmp/bin/op" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" != item ] || echo '{"label":"password","value":"secret"}'
@@ -68,5 +90,42 @@ proxy push-owner remove git@github.com:acme > /dev/null
 [ "$(proxy sandbox-push-owners)" = git@ssh.bitbucket.org:team ] || fail "push owners after remove: $(proxy sandbox-push-owners)"
 echo '["git@ok.example:one","https://evil.example/x"]' > "$tmp/config/sandbox-proxy/push-owners.json"
 [ "$(proxy sandbox-push-owners)" = git@ok.example:one ] || fail "a hand-edited bad push owner is passed on: $(proxy sandbox-push-owners)"
+
+for bad in "" '*' '*.com' 'https://example.org' 'example.org/path' 'exa mple.org' localhost '*.*.example.org' 'a..example.org'; do
+  if proxy egress-allow add "$bad" > /dev/null; then fail "egress-allow add accepted '$bad'"; fi
+done
+[ -z "$(proxy egress-allow list)" ] || fail "egress hosts listed before any was added"
+proxy egress-allow add '*.TimePlay.me' > /dev/null
+proxy egress-allow add api.example.org > /dev/null
+proxy egress-allow add api.example.org > /dev/null
+[ "$(proxy egress-allow list)" = $'*.timeplay.me\napi.example.org' ] || fail "egress hosts after add: $(proxy egress-allow list)"
+proxy egress-allow remove api.example.org > /dev/null
+[ "$(proxy egress-allow list)" = '*.timeplay.me' ] || fail "egress hosts after remove: $(proxy egress-allow list)"
+
+echo '["git@github.com:Zero4573","git@ssh.bitbucket.org:streamsix","git@git.example.net:team/repo"]' > "$tmp/config/sandbox-proxy/push-owners.json"
+start_egress() {
+  PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp" \
+    EGRESS_GUARD="$tmp/bin/egress-guard-stub" bash "$here/sandbox-proxy.sh" start egress 2>&1
+}
+before="$(runs)"
+out="$(start_egress)" || fail "start egress failed: $out"
+[ "$(runs)" = "$((before + 1))" ] || fail "start egress did not create the guard: $out"
+echo "172.30.97.0/24 false" > "$tmp/state/network.sandbox-egress"
+networks_before="$(wc -l < "$tmp/state/networks")"
+rm "$tmp/run/sandbox-proxy/egress-guard.json"
+start_egress > /dev/null
+[ "$(wc -l < "$tmp/state/networks")" = "$((networks_before + 1))" ] || fail "a sandbox-egress network that is not internal was kept"
+[ "$(cat "$tmp/state/network.sandbox-egress")" = "172.30.97.0/24 true" ] || fail "sandbox-egress was recreated as: $(cat "$tmp/state/network.sandbox-egress")"
+grep -q -- '--internal --subnet 172.30.97.0/24 sandbox-egress$' "$tmp/state/networks" || fail "the sandbox-egress network is not created internal: $(cat "$tmp/state/networks")"
+if grep -q -- '--internal.*sandbox-egress-out' "$tmp/state/networks"; then fail "the guard's outside network is internal"; fi
+guard_config="$tmp/run/sandbox-proxy/egress-guard.json"
+[ "$(jq -c '.pathAccess' "$guard_config")" = '["github.com/Zero4573","bitbucket.org/streamsix","git.example.net/team/repo"]' ] || fail "pathAccess: $(jq -c '.pathAccess' "$guard_config")"
+[ "$(jq -c '.gitFetchHosts' "$guard_config")" = '["bitbucket.org","git.example.net","github.com","gitlab.com"]' ] || fail "gitFetchHosts: $(jq -c '.gitFetchHosts' "$guard_config")"
+jq -e '.fullAccess | index("*.timeplay.me") and index("api.anthropic.com")' "$guard_config" > /dev/null || fail "fullAccess: $(jq -c '.fullAccess' "$guard_config")"
+[ "$(jq -r '.listen + " " + .logOnlyListen' "$guard_config")" = ":3128 :3129" ] || fail "guard ports: $(jq -c . "$guard_config")"
+ca="$(XDG_DATA_HOME="$tmp/data" EGRESS_GUARD="$tmp/bin/egress-guard-stub" proxy sandbox-egress-ca)"
+[ -s "$ca" ] && [ "$ca" = "$tmp/data/sandbox-proxy/egress-ca/ca.crt" ] || fail "sandbox-egress-ca printed '$ca'"
+[ "$(proxy sandbox-egress-proxy)" = http://egress-guard:3128 ] || fail "sandbox-egress-proxy: $(proxy sandbox-egress-proxy)"
+[ "$(proxy sandbox-egress-proxy log)" = http://egress-guard:3129 ] || fail "sandbox-egress-proxy log: $(proxy sandbox-egress-proxy log)"
 
 echo "sandbox-proxy-test: ok"

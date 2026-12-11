@@ -11,7 +11,7 @@ import (
 
 type config struct {
 	Listen         string   `json:"listen"`
-	LogOnly        bool     `json:"logOnly"`
+	LogOnlyListen  string   `json:"logOnlyListen"`
 	CACert         string   `json:"caCert"`
 	CAKey          string   `json:"caKey"`
 	FullAccess     []string `json:"fullAccess"`

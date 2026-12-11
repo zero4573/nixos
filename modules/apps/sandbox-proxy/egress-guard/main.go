@@ -17,7 +17,7 @@ func main() {
 		}
 		return
 	}
-	configPath := flag.String("config", "/etc/egress-guard.json", "the guard's config (listen, logOnly, caCert, caKey, fullAccess, pathAccess, gitFetchHosts)")
+	configPath := flag.String("config", "/etc/egress-guard.json", "the guard's config (listen, logOnlyListen, caCert, caKey, fullAccess, pathAccess, gitFetchHosts)")
 	flag.Parse()
 
 	cfg, err := loadConfig(*configPath)
@@ -28,19 +28,21 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	handler, err := newGuard(cfg, authority, os.Stdout)
-	if err != nil {
+	serve := func(listen string, logOnly bool) error {
+		handler, err := newGuard(cfg, authority, os.Stdout, logOnly)
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 30 * time.Second}
+		return srv.ListenAndServe()
+	}
+	if _, err := newPolicy(cfg); err != nil {
 		log.Fatal(err)
 	}
-	srv := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           handler,
-		ReadHeaderTimeout: 30 * time.Second,
+	log.Printf("enforcing on %s, %d full-access host(s)", cfg.Listen, len(cfg.FullAccess))
+	if cfg.LogOnlyListen != "" {
+		log.Printf("log only on %s", cfg.LogOnlyListen)
+		go func() { log.Fatal(serve(cfg.LogOnlyListen, true)) }()
 	}
-	mode := "enforcing"
-	if cfg.LogOnly {
-		mode = "log only"
-	}
-	log.Printf("listening on %s (%s), %d full-access host(s)", cfg.Listen, mode, len(cfg.FullAccess))
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(serve(cfg.Listen, false))
 }

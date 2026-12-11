@@ -21,6 +21,7 @@
   flake.homeModules.sandboxProxy = { pkgs, lib, config, ... }:
   let
     mcpGuard = self.packages.${pkgs.stdenv.hostPlatform.system}.mcp-guard;
+    egressGuard = self.packages.${pkgs.stdenv.hostPlatform.system}.egress-guard;
     mcpPolicies = pkgs.writeText "sandbox-proxy-mcp-policies.json"
       (builtins.toJSON config.programs.sandboxProxy.mcpPolicies);
     registryCaddyfile = pkgs.writeText "sandbox-proxy-registry-caddyfile" (builtins.readFile ./registry-caddyfile);
@@ -32,6 +33,7 @@
         export REGISTRY_PROXY_CADDYFILE=${registryCaddyfile}
         export SANDBOX_PROXY_MCP_HOST_PORT=${toString config.programs.sandboxProxy.mcpHostPort}
         export MCP_GUARD=${lib.getExe mcpGuard}
+        export EGRESS_GUARD=${lib.getExe egressGuard}
         export MCP_POLICIES=${mcpPolicies}
         exec bash ${./sandbox-proxy.sh} "$@"
       '';

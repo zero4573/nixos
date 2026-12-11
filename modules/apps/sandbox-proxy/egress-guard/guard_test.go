@@ -96,6 +96,11 @@ func (r running) client() *http.Client { return clientThrough(r.proxy, r.roots) 
 
 func startGuard(t *testing.T, cfg config, trusted ...*upstream) running {
 	t.Helper()
+	return startGuardIn(t, false, cfg, trusted...)
+}
+
+func startGuardIn(t *testing.T, logOnly bool, cfg config, trusted ...*upstream) running {
+	t.Helper()
 	dir := t.TempDir()
 	if err := createAuthority(dir); err != nil {
 		t.Fatal(err)
@@ -105,7 +110,7 @@ func startGuard(t *testing.T, cfg config, trusted ...*upstream) running {
 		t.Fatal(err)
 	}
 	journal := &syncedBuffer{}
-	g, err := newGuard(cfg, authority, journal)
+	g, err := newGuard(cfg, authority, journal, logOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +270,7 @@ func TestAFullAccessHostIsTunnelledUntouched(t *testing.T) {
 
 func TestLogOnlyForwardsWhatItWouldRefuse(t *testing.T) {
 	site := newUpstream(t, true)
-	guarded := startGuard(t, config{LogOnly: true}, site)
+	guarded := startGuardIn(t, true, config{}, site)
 	client, journal := guarded.client(), guarded.journal
 
 	if status, _ := send(t, client, "POST", "https://"+site.hostport()+"/api", "application/json", "{}"); status != 200 {
