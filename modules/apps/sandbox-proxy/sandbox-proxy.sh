@@ -331,6 +331,11 @@ start_registry() {
     npm_strip_prefix="/__no_npm_repo_configured__"
   fi
 
+  local go_path_prefix="${GO_PATH%/}"
+  if [ -z "$go_path_prefix" ]; then
+    go_path_prefix="/__no_go_repo_configured__"
+  fi
+
   ensure_network "$NETWORK_NAME" "$NETWORK_SUBNET" registry-proxy registry-cache npm-proxy
   mkdir -p "$CACHE_DIR"
 
@@ -343,6 +348,7 @@ start_registry() {
     -e ARTIFACTORY_HOST="$ARTIFACTORY_HOST" \
     -e ARTIFACTORY_BASIC_AUTH="$auth_b64" \
     -e NPM_STRIP_PREFIX="$npm_strip_prefix" \
+    -e GO_PATH_PREFIX="$go_path_prefix" \
     -v "$REGISTRY_PROXY_CADDYFILE:/etc/caddy/Caddyfile:ro" \
     "$CADDY_IMAGE"
 

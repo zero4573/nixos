@@ -104,6 +104,7 @@ bash modules/apps/asdf/asdf-gcroots-test.sh       # asdf GC roots (minimal PATH)
 bash modules/desktop/networking/split-tunnel/split-tunnel-test.sh   # split tunnels (stubbed ip, nft, resolvectl, systemctl)
 bash modules/apps/agents/agents-test.sh           # agent profiles (agent-configure, agent, wrappers' AGENT)
 bash modules/apps/sandbox-proxy/sandbox-proxy-test.sh   # sandbox-proxy start (stubbed podman and op)
+nix shell nixpkgs#caddy -c bash modules/apps/sandbox-proxy/registry-caddyfile-test.sh   # registry proxy: only reads of package paths reach Artifactory
 shellcheck -s bash modules/apps/claude/*.sh modules/apps/asdf/*.sh
 nix build .#checks.x86_64-linux.claude-sandbox .#checks.x86_64-linux.asdf-gcroots
 nix build .#git-ssh-broker                         # runs the broker's Go tests (real git push + ssh-agent)

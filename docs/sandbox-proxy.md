@@ -73,7 +73,17 @@ to still exist.
   worth the fragility. Caddy strips the npm path prefix before Verdaccio.
 - Docker registry v2 requests that miss the registry-cache pull-through mirror
   (404/5xx) fall through to Artifactory with credentials; `:7080` is the Go
-  and Maven proxy, adding basic auth to every request.
+  and Maven proxy, adding basic auth to what it forwards.
+- The credential goes to Artifactory only on a read of a package path, so a
+  sandbox can neither deploy with it nor reach the rest of the REST API
+  (`/artifactory/api/security/encryptedPassword` answers a GET with a
+  reusable password). `:7080` forwards GET and HEAD of the Go repository's
+  path and of `/artifactory/<repo>/...` outside `/artifactory/api/`; the
+  Docker route forwards GET and HEAD of `/v2/`. Any other method or path,
+  and a URI holding `;`, `\`, `..` or an encoded dot, slash, backslash,
+  semicolon or percent (Tomcat reads those differently from Caddy's
+  matchers), gets a 403 from Caddy. `registry-caddyfile-test.sh` runs the
+  real Caddyfile against stub upstreams.
 - Maven gets plain HTTP to `:7080` rather than the `tls internal` vhost: the
   JVM trusts only its own `cacerts`, not the sandbox's CA bundle. With
   `host-login --maven-repo`, sandboxes get a read-only `~/.m2/settings.xml`

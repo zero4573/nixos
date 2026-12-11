@@ -1,25 +1,59 @@
-:7080 {
+(artifactory) {
 	reverse_proxy https://{$ARTIFACTORY_HOST} {
 		header_up Host {$ARTIFACTORY_HOST}
 		header_up Authorization "Basic {$ARTIFACTORY_BASIC_AUTH}"
 	}
 }
 
+(refuse) {
+	handle {
+		respond "registry-proxy: only GET and HEAD of a package path are forwarded" 403
+	}
+}
+
+(plain_uri) {
+	not vars_regexp {http.request.orig_uri} (?i)(;|\\|\.\.|%2e|%2f|%5c|%3b|%25)
+}
+
+:7080 {
+	@read {
+		method GET HEAD
+		import plain_uri
+	}
+	handle @read {
+		@repository {
+			path /artifactory/*
+			not path /artifactory/api/*
+		}
+		handle @repository {
+			import artifactory
+		}
+		handle {$GO_PATH_PREFIX}/* {
+			import artifactory
+		}
+		import refuse
+	}
+	import refuse
+}
+
 https://{$ARTIFACTORY_HOST} {
 	tls internal
-
-	handle /v2/* {
+	@pull {
+		method GET HEAD
+		path /v2/*
+		import plain_uri
+	}
+	handle @pull {
 		reverse_proxy http://registry-cache:5000 {
 			@cachemiss status 404 5xx
 			handle_response @cachemiss {
-				reverse_proxy https://{$ARTIFACTORY_HOST} {
-					header_up Host {$ARTIFACTORY_HOST}
-					header_up Authorization "Basic {$ARTIFACTORY_BASIC_AUTH}"
-				}
+				import artifactory
 			}
 		}
 	}
-
+	handle /v2/* {
+		respond "registry-proxy: only GET and HEAD of a package path are forwarded" 403
+	}
 	handle {
 		uri strip_prefix {$NPM_STRIP_PREFIX}
 		reverse_proxy npm-proxy:4873
