@@ -20,6 +20,7 @@ stub() {
 stub podman <<'STUB'
 if [[ "$1" == pod && "$2" == exists ]]; then exit 1; fi
 if [[ "$1" == pod && "$2" == create ]]; then printf '%s\n' "$@" > "$STUB_OUT/pod.args"; fi
+if [[ "$1" == inspect && "$3" == *NetworkSettings* ]]; then echo 172.30.97.130; exit 0; fi
 if [[ "$1" == inspect ]]; then exit 1; fi
 if [[ "$1" == run ]]; then
   printf '%s\n' "$@" > "$STUB_OUT/run.args"
@@ -63,7 +64,7 @@ stub sandbox-proxy <<'STUB'
 case "$1" in
   configured) exit 0 ;;
   start) echo "start ${2:-}" >> "$STUB_OUT/proxy.calls" ;;
-  sandbox-egress-proxy) if [[ "${2:-}" == log ]]; then echo http://egress-guard:3129; else echo http://egress-guard:3128; fi ;;
+  sandbox-egress-guard) if [[ "${2:-}" == log ]]; then echo 172.30.97.5; else echo 172.30.97.2; fi ;;
   sandbox-egress-ca) echo "GUARD CA" > "$STUB_OUT/guard-ca.crt"; echo "$STUB_OUT/guard-ca.crt" ;;
   sandbox-extra-host) if [[ "${2:-}" == --egress ]]; then echo artifactory.example.com:172.30.97.3; else echo artifactory.example.com:172.30.99.2; fi ;;
   port-relay) shift; printf '%s\n' "$@" > "$STUB_OUT/relay.args" ;;
@@ -904,28 +905,26 @@ STUB_PROXY=1 STUB_MCP=1 SANDBOX_EGRESS=enforce SANDBOX_PORTS=3000,0.0.0.0:5173 S
 if [[ "$(pod_networks guarded)" == "sandbox-egress " ]]; then ok "a guarded pod joins only the internal network"; else fail "guarded pod networks: $(pod_networks guarded)"; fi
 if grep -qx 'start egress' "$root/out-guarded/proxy.calls"; then ok "the guard is started"; else fail "sandbox-proxy start egress not called"; fi
 if grep -qxF -- '-p' "$root/out-guarded/pod.args"; then fail "a guarded pod publishes ports itself"; else ok "a guarded pod publishes no port"; fi
-if [[ "$(tr '\n' ' ' < "$root/out-guarded/relay.args")" == *"-ports "*" 127.0.0.1:3000 0.0.0.0:5173 " ]]; then ok "the ports go to the relay"; else fail "relay args: $(cat "$root/out-guarded/relay.args" 2>&1)"; fi
+if [[ "$(tr '\n' ' ' < "$root/out-guarded/relay.args")" == *"-ports 172.30.97.130 127.0.0.1:3000 0.0.0.0:5173 " ]]; then ok "the ports go to the relay, which dials the pod's address"; else fail "relay args: $(cat "$root/out-guarded/relay.args" 2>&1)"; fi
 if grep -qx 'artifactory.example.com:172.30.97.3' "$root/out-guarded/pod.args"; then ok "the registry host points at the internal network"; else fail "extra host: $(cat "$root/out-guarded/pod.args")"; fi
-for v in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; do
-  assert_env guarded "$v=http://egress-guard:3128" "guarded: $v"
-done
-assert_env guarded "NO_PROXY=localhost,127.0.0.1,::1,registry-proxy,mcp-proxy,egress-guard,artifactory.example.com" "guarded: NO_PROXY keeps the local proxies direct"
+if [[ "$(tr '\n' ' ' < "$root/out-guarded/pod.args")" == *"--dns 172.30.97.2 --dns-search . "* ]]; then ok "a guarded pod resolves every name with the guard, with no search domain"; else fail "guarded pod DNS: $(tr '\n' ' ' < "$root/out-guarded/pod.args")"; fi
+assert_env guarded "SANDBOX_EGRESS_GUARD=http://172.30.97.2" "guarded: the hook finds the guard"
 assert_env guarded "DISABLE_TELEMETRY=1" "guarded: Claude sends no telemetry for the guard to refuse"
 assert_env guarded "DISABLE_ERROR_REPORTING=1" "guarded: Claude sends no error reports for the guard to refuse"
 guarded_bundle="$(envs guarded | sed -n 's/^SSL_CERT_FILE=//p')"
 assert_env guarded "NODE_EXTRA_CA_CERTS=$guarded_bundle" "guarded: node trusts the bundle"
 assert_mount guarded "$guarded_bundle:/etc/ssl/certs/ca-certificates.crt:ro" "guarded: the bundle with the guard's CA is the system bundle"
-if [[ "$(envs guarded | grep '^HTTPS_PROXY=' | tail -n 1)" == HTTPS_PROXY=http://egress-guard:3128 ]]; then ok "a passed-through HTTPS_PROXY does not replace the guard"; else fail "HTTPS_PROXY entries: $(envs guarded | grep '^HTTPS_PROXY=')"; fi
+if [[ "$(envs guarded | grep '^HTTPS_PROXY=' | tail -n 1)" == HTTPS_PROXY= ]]; then ok "a passed-through HTTPS_PROXY is cleared"; else fail "HTTPS_PROXY entries: $(envs guarded | grep '^HTTPS_PROXY=')"; fi
 
 new_home guardedlog
 STUB_PROXY=1 SANDBOX_EGRESS=log cacert_bundle="$root/roots.crt" run_case guardedlog
-assert_env guardedlog "HTTPS_PROXY=http://egress-guard:3129" "log mode uses the log-only port"
+if [[ "$(tr '\n' ' ' < "$root/out-guardedlog/pod.args")" == *"--dns 172.30.97.5 "* ]]; then ok "log mode resolves with the log-only guard"; else fail "log pod DNS: $(tr '\n' ' ' < "$root/out-guardedlog/pod.args")"; fi
 if [[ ! -e "$root/out-guardedlog/relay.args" ]]; then ok "no relay without ports"; else fail "a relay was started without ports"; fi
 
 new_home unguarded
 STUB_PROXY=1 STUB_MCP=1 SANDBOX_PORTS=3000 run_case unguarded
 if [[ "$(pod_networks unguarded)" == "sandbox-mcp sandbox-registry " ]]; then ok "an unguarded pod keeps its networks"; else fail "unguarded pod networks: $(pod_networks unguarded)"; fi
-assert_no_env unguarded "HTTPS_PROXY=http://egress-guard:3128" "unguarded: no proxy"
+if grep -qxF -- --dns "$root/out-unguarded/pod.args"; then fail "an unguarded pod resolves with the guard"; else ok "unguarded: podman's own DNS"; fi
 if grep -qx 127.0.0.1:3000:3000 "$root/out-unguarded/pod.args"; then ok "an unguarded pod publishes its own ports"; else fail "unguarded ports: $(cat "$root/out-unguarded/pod.args")"; fi
 if grep -qx 'start egress' "$root/out-unguarded/proxy.calls"; then fail "the guard was started for an unguarded session"; else ok "unguarded: the guard is not started"; fi
 

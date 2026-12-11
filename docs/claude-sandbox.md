@@ -74,7 +74,7 @@ warning. Lists given in the environment add to the configured ones.
 | Variable | Effect |
 |---|---|
 | `SANDBOX_PORTS=3000,5173` | publish these ports on the same host ports, on 127.0.0.1 unless an IPv4 address is given (otherwise the port is open to the whole network) |
-| `SANDBOX_EGRESS=enforce` | the session's only network is the internal `sandbox-egress`: HTTP(S) goes through egress-guard ([egress-guard.md](egress-guard.md)), which forwards reads anywhere and writes only to `sandbox-proxy egress-allow` hosts and the push owners. `log` refuses nothing and records what would be refused; `off` is no guard. Default: `programs.claudeSandbox.egress` (`enforce`), and for kiro-sandbox `programs.kiroSandbox.egress` (`log`, until the hosts Kiro posts to are allowed) |
+| `SANDBOX_EGRESS=enforce` | the session's only network is the internal `sandbox-egress`, and egress-guard is its DNS server, so HTTP(S) on ports 80 and 443 goes through the guard ([egress-guard.md](egress-guard.md)), which forwards reads anywhere and writes only to `sandbox-proxy egress-allow` hosts and the push owners. `log` refuses nothing and records what would be refused; `off` is no guard. Default: `programs.claudeSandbox.egress` (`enforce`), and for kiro-sandbox `programs.kiroSandbox.egress` (`log`, until the hosts Kiro posts to are allowed) |
 | `SANDBOX_NAME=<label>` | pod `<agent>-sandbox-<label>` instead of `<repo>-<folder>` |
 | `SANDBOX_QUIET=1` | only warnings while launching |
 | `SANDBOX_PASS_ENV="A_* B"` | more host variables to pass in (name globs), added to `programs.<agent>Sandbox.passEnv` |

@@ -10,7 +10,7 @@ import (
 
 func pendingRefusals(t *testing.T, guarded running) []refusal {
 	t.Helper()
-	pending, err := fetchRefusals(directClient(), guarded.proxy.String())
+	pending, err := fetchRefusals(directClient(), guarded.url())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func pendingRefusals(t *testing.T, guarded running) []refusal {
 func TestARefusalIsReportedOnceToTheSessionThatMadeIt(t *testing.T) {
 	site := newUpstream(t, true)
 	guarded := startGuard(t, config{}, site)
-	target := "https://" + site.hostport() + "/v1/events"
+	target := "https://example.com" + "/v1/events"
 
 	for range 3 {
 		status, body := send(t, guarded.client(), "POST", target, "application/json", "{}")
@@ -35,10 +35,10 @@ func TestARefusalIsReportedOnceToTheSessionThatMadeIt(t *testing.T) {
 		t.Fatalf("pending refusals: %+v, want the one POST", pending)
 	}
 	got := pending[0]
-	if got.Method != "POST" || got.Host != "127.0.0.1" || got.Rule != "method" || got.Count != 3 {
+	if got.Method != "POST" || got.Host != "example.com" || got.Rule != "method" || got.Count != 3 {
 		t.Errorf("the refusal is %+v", got)
 	}
-	if !strings.Contains(got.Unblock, "sandbox-proxy egress-allow add 127.0.0.1") || strings.Contains(got.Unblock, "push-owner") {
+	if !strings.Contains(got.Unblock, "sandbox-proxy egress-allow add example.com") || strings.Contains(got.Unblock, "push-owner") {
 		t.Errorf("the refusal's unblock is %q", got.Unblock)
 	}
 	if again := pendingRefusals(t, guarded); len(again) != 0 {
@@ -74,9 +74,9 @@ func TestALedgerKeepsEachSessionsRefusalsApart(t *testing.T) {
 
 func TestAQuietHostIsRefusedButNotReported(t *testing.T) {
 	site := newUpstream(t, true)
-	guarded := startGuard(t, config{QuietHosts: []string{"127.0.0.1"}}, site)
+	guarded := startGuard(t, config{QuietHosts: []string{"example.com"}}, site)
 
-	if status, _ := send(t, guarded.client(), "POST", "https://"+site.hostport()+"/telemetry", "application/json", "{}"); status != http.StatusForbidden {
+	if status, _ := send(t, guarded.client(), "POST", "https://example.com"+"/telemetry", "application/json", "{}"); status != http.StatusForbidden {
 		t.Fatalf("POST to a quiet host: %d, want 403", status)
 	}
 	if pending := pendingRefusals(t, guarded); len(pending) != 0 {
@@ -91,7 +91,7 @@ func TestLogOnlyReportsNothing(t *testing.T) {
 	site := newUpstream(t, true)
 	guarded := startGuardIn(t, true, config{}, site)
 
-	send(t, guarded.client(), "POST", "https://"+site.hostport()+"/v1/events", "application/json", "{}")
+	send(t, guarded.client(), "POST", "https://example.com"+"/v1/events", "application/json", "{}")
 	if pending := pendingRefusals(t, guarded); len(pending) != 0 {
 		t.Errorf("the log-only port reports %+v", pending)
 	}
@@ -99,10 +99,10 @@ func TestLogOnlyReportsNothing(t *testing.T) {
 
 func TestAForgeRefusalNamesThePushOwner(t *testing.T) {
 	site := newUpstream(t, true)
-	guarded := startGuard(t, config{GitFetchHosts: []string{"127.0.0.1"}}, site)
+	guarded := startGuard(t, config{GitFetchHosts: []string{"example.com"}}, site)
 
-	_, body := send(t, guarded.client(), "POST", "https://"+site.hostport()+"/someone/project/issues", "application/json", "{}")
-	for _, want := range []string{"sandbox-proxy push-owner add git@127.0.0.1:<owner>", "sandbox-proxy egress-allow add 127.0.0.1"} {
+	_, body := send(t, guarded.client(), "POST", "https://example.com"+"/someone/project/issues", "application/json", "{}")
+	for _, want := range []string{"sandbox-proxy push-owner add git@example.com:<owner>", "sandbox-proxy egress-allow add example.com"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a forge refusal lacks %q: %q", want, body)
 		}
@@ -111,7 +111,7 @@ func TestAForgeRefusalNamesThePushOwner(t *testing.T) {
 
 func runHook(t *testing.T, guarded running, mode, event string) string {
 	t.Helper()
-	env := map[string]string{"SANDBOX_EGRESS": mode, "HTTPS_PROXY": guarded.proxy.String()}
+	env := map[string]string{"SANDBOX_EGRESS": mode, "SANDBOX_EGRESS_GUARD": guarded.url()}
 	var out bytes.Buffer
 	stdin := strings.NewReader(`{"hook_event_name":"` + event + `","tool_name":"Bash"}`)
 	if err := runClaudeHook(stdin, &out, func(name string) string { return env[name] }, directClient()); err != nil {
@@ -124,7 +124,7 @@ func TestTheClaudeHookTellsTheAgentWhatWasRefused(t *testing.T) {
 	site := newUpstream(t, true)
 	guarded := startGuard(t, config{}, site)
 	refuseOne := func() {
-		send(t, guarded.client(), "POST", "https://"+site.hostport()+"/v1/events", "application/json", "{}")
+		send(t, guarded.client(), "POST", "https://example.com"+"/v1/events", "application/json", "{}")
 	}
 
 	if out := runHook(t, guarded, "enforce", "PostToolUse"); out != "" {
@@ -143,7 +143,7 @@ func TestTheClaudeHookTellsTheAgentWhatWasRefused(t *testing.T) {
 	if said.Specific.Event != "PostToolUseFailure" {
 		t.Errorf("the hook answers for the event %q", said.Specific.Event)
 	}
-	for _, want := range []string{"refused 1 request(s)", "POST to 127.0.0.1", "sandbox-proxy egress-allow add 127.0.0.1", "stop and ask the user"} {
+	for _, want := range []string{"refused 1 request(s)", "POST to example.com", "sandbox-proxy egress-allow add example.com", "stop and ask the user"} {
 		if !strings.Contains(said.Specific.AdditionalContext, want) {
 			t.Errorf("the hook's context lacks %q: %q", want, said.Specific.AdditionalContext)
 		}
@@ -154,7 +154,7 @@ func TestTheClaudeHookTellsTheAgentWhatWasRefused(t *testing.T) {
 }
 
 func TestAnUnreachableGuardDoesNotBreakTheHook(t *testing.T) {
-	env := map[string]string{"SANDBOX_EGRESS": "enforce", "HTTPS_PROXY": "http://127.0.0.1:1"}
+	env := map[string]string{"SANDBOX_EGRESS": "enforce", "SANDBOX_EGRESS_GUARD": "http://127.0.0.1:1"}
 	var out bytes.Buffer
 	err := runClaudeHook(strings.NewReader(`{"hook_event_name":"PostToolUse"}`), &out, func(name string) string { return env[name] }, directClient())
 	if err == nil || out.Len() != 0 {

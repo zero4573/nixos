@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"strings"
 	"sync"
 	"time"
 )
@@ -49,14 +48,20 @@ type guard struct {
 	policy    *policy
 	authority *authority
 	logOnly   bool
+	address   string
+	resolver  *resolver
 	journal   *journal
 	ledger    *ledger
 	transport http.RoundTripper
 	dial      func(network, address string) (net.Conn, error)
 }
 
-func newGuard(cfg config, authority *authority, out io.Writer, logOnly bool) (*guard, error) {
+func newGuard(cfg config, authority *authority, out io.Writer) (*guard, error) {
 	policy, err := newPolicy(cfg)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := newResolver(cfg.Address, cfg.LocalNames)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +69,9 @@ func newGuard(cfg config, authority *authority, out io.Writer, logOnly bool) (*g
 	return &guard{
 		policy:    policy,
 		authority: authority,
-		logOnly:   logOnly,
+		logOnly:   cfg.LogOnly,
+		address:   cfg.Address,
+		resolver:  resolver,
 		journal:   &journal{out: out},
 		ledger:    newLedger(),
 		transport: &http.Transport{
@@ -78,22 +85,6 @@ func newGuard(cfg config, authority *authority, out io.Writer, logOnly bool) (*g
 	}, nil
 }
 
-func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodConnect {
-		g.connect(w, r)
-		return
-	}
-	if !r.URL.IsAbs() && r.Method == http.MethodGet && r.URL.Path == refusalsPath {
-		g.serveRefusals(w, r)
-		return
-	}
-	if !r.URL.IsAbs() || r.URL.Scheme != "http" {
-		http.Error(w, "egress-guard: this is a proxy, ask it for an absolute http:// URL or CONNECT", http.StatusBadRequest)
-		return
-	}
-	g.forward(w, r, "http", r.URL.Host)
-}
-
 func hostOnly(hostport string) string {
 	if host, _, err := net.SplitHostPort(hostport); err == nil {
 		return host
@@ -101,8 +92,7 @@ func hostOnly(hostport string) string {
 	return hostport
 }
 
-func (g *guard) forward(w http.ResponseWriter, r *http.Request, scheme, hostport string) {
-	host := hostOnly(hostport)
+func (g *guard) forward(w http.ResponseWriter, r *http.Request, scheme, host string) {
 	verdict := g.policy.decide(host, r)
 	action := "allow"
 	switch {
@@ -111,11 +101,11 @@ func (g *guard) forward(w http.ResponseWriter, r *http.Request, scheme, hostport
 	case !verdict.allowed:
 		action = "deny"
 	}
-	g.journal.record(entry{Action: action, Rule: verdict.rule, Method: r.Method, Host: hostport, Path: r.URL.Path, Reason: verdict.reason})
+	g.journal.record(entry{Action: action, Rule: verdict.rule, Method: r.Method, Host: host, Path: r.URL.Path, Reason: verdict.reason})
 	if action == "deny" {
 		unblock := g.policy.unblock(host)
 		if !g.policy.isQuiet(host) {
-			g.ledger.note(hostOnly(r.RemoteAddr), refusal{Method: r.Method, Host: strings.ToLower(host), Rule: verdict.rule, Reason: verdict.reason, Unblock: unblock})
+			g.ledger.note(hostOnly(r.RemoteAddr), refusal{Method: r.Method, Host: host, Rule: verdict.rule, Reason: verdict.reason, Unblock: unblock})
 		}
 		http.Error(w, refusalBody(verdict.reason, unblock), http.StatusForbidden)
 		return
@@ -125,65 +115,14 @@ func (g *guard) forward(w http.ResponseWriter, r *http.Request, scheme, hostport
 		FlushInterval: -1,
 		Rewrite: func(out *httputil.ProxyRequest) {
 			out.Out.URL.Scheme = scheme
-			out.Out.URL.Host = hostport
-			out.Out.Host = hostport
+			out.Out.URL.Host = host
+			out.Out.Host = host
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			http.Error(w, "egress-guard: "+hostport+": "+err.Error(), http.StatusBadGateway)
+			http.Error(w, "egress-guard: "+host+": "+err.Error(), http.StatusBadGateway)
 		},
 	}
 	proxy.ServeHTTP(w, r)
-}
-
-func (g *guard) connect(w http.ResponseWriter, r *http.Request) {
-	hostport := r.Host
-	host, port, err := net.SplitHostPort(hostport)
-	if err != nil || host == "" || port == "" {
-		http.Error(w, "egress-guard: CONNECT needs host:port", http.StatusBadRequest)
-		return
-	}
-	hijacker, canHijack := w.(http.Hijacker)
-	if !canHijack {
-		http.Error(w, "egress-guard: this connection cannot be tunnelled", http.StatusInternalServerError)
-		return
-	}
-	if g.policy.hasFullAccess(host) {
-		g.tunnel(w, hijacker, hostport)
-		return
-	}
-	client, _, err := hijacker.Hijack()
-	if err != nil {
-		return
-	}
-	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
-		client.Close()
-		return
-	}
-	g.intercept(client, host, hostport)
-}
-
-func (g *guard) tunnel(w http.ResponseWriter, hijacker http.Hijacker, hostport string) {
-	upstream, err := g.dial("tcp", hostport)
-	if err != nil {
-		g.journal.record(entry{Action: "error", Rule: "full-access", Method: http.MethodConnect, Host: hostport, Reason: err.Error()})
-		http.Error(w, "egress-guard: "+hostport+": "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	client, buffered, err := hijacker.Hijack()
-	if err != nil {
-		upstream.Close()
-		return
-	}
-	g.journal.record(entry{Action: "tunnel", Rule: "full-access", Method: http.MethodConnect, Host: hostport})
-	io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n")
-	var once sync.Once
-	closeBoth := func() { client.Close(); upstream.Close() }
-	go func() {
-		io.Copy(upstream, buffered)
-		once.Do(closeBoth)
-	}()
-	io.Copy(client, upstream)
-	once.Do(closeBoth)
 }
 
 type singleConnListener struct {
@@ -216,19 +155,19 @@ func (c *closeNotifyingConn) Close() error {
 	return c.Conn.Close()
 }
 
-func (g *guard) intercept(client net.Conn, host, hostport string) {
+func (g *guard) intercept(client net.Conn, host string) {
 	secured := tls.Server(client, &tls.Config{
 		NextProtos: []string{"http/1.1"},
 		MinVersion: tls.VersionTLS12,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return g.authority.leafFor(strings.ToLower(host))
+			return g.authority.leafFor(host)
 		},
 	})
 	done := make(chan struct{})
 	conn := &closeNotifyingConn{Conn: secured, closed: done}
 	server := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			g.forward(w, r, "https", hostport)
+			g.forward(w, r, "https", host)
 		}),
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       2 * time.Minute,

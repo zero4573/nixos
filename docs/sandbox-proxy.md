@@ -9,7 +9,7 @@ get credential-free URLs on host-local podman networks.
 | --- | --- | --- | --- |
 | package registries | `sandbox-registry` | claude-sandbox, kiro-sandbox, npm-sandbox | registry-proxy (caddy), registry-cache (docker pull-through), npm-proxy (Verdaccio) |
 | MCP servers | `sandbox-mcp` | claude-sandbox and kiro-sandbox only | mcp-proxy (caddy), mcp-guard |
-| outbound HTTP(S) | `sandbox-egress` (internal), `sandbox-egress-out` | claude-sandbox and kiro-sandbox with `SANDBOX_EGRESS=log` or `enforce`, as their only network | egress-guard ([egress-guard.md](egress-guard.md)) |
+| outbound HTTP(S) | `sandbox-egress` (internal), `sandbox-egress-out` | claude-sandbox and kiro-sandbox with `SANDBOX_EGRESS=log` or `enforce`, as their only network, with the guard as their DNS server | egress-guard and egress-guard-log ([egress-guard.md](egress-guard.md)); registry-proxy, registry-cache and mcp-proxy join it at fixed addresses |
 
 npm-sandbox runs untrusted install scripts, so it never joins `sandbox-mcp`: a
 proxy that acts as you against Jira or Bitbucket must not be reachable from it.

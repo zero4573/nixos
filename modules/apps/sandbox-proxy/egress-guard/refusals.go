@@ -121,7 +121,7 @@ func fetchRefusals(client *http.Client, guardURL string) ([]refusal, error) {
 }
 
 func runClaudeHook(stdin io.Reader, stdout io.Writer, getenv func(string) string, client *http.Client) error {
-	guardURL := getenv("HTTPS_PROXY")
+	guardURL := getenv("SANDBOX_EGRESS_GUARD")
 	if getenv("SANDBOX_EGRESS") != "enforce" || guardURL == "" {
 		return nil
 	}

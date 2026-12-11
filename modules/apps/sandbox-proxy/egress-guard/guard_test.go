@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -9,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -86,20 +87,37 @@ func (s *syncedBuffer) entries(t *testing.T) []entry {
 }
 
 type running struct {
-	guard   *guard
-	proxy   *url.URL
-	roots   *x509.CertPool
-	journal *syncedBuffer
+	guard     *guard
+	listeners listeners
+	roots     *x509.CertPool
+	journal   *syncedBuffer
 }
 
-func (r running) client() *http.Client { return clientThrough(r.proxy, r.roots) }
+func (r running) client() *http.Client { return r.clientTrusting(r.roots) }
 
-func startGuard(t *testing.T, cfg config, trusted ...*upstream) running {
+func (r running) clientTrusting(roots *x509.CertPool) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DialContext:     r.resolvedToTheGuard,
+		TLSClientConfig: &tls.Config{RootCAs: roots},
+	}}
+}
+
+func (r running) resolvedToTheGuard(ctx context.Context, network, address string) (net.Conn, error) {
+	listener := r.listeners.plain
+	if _, port, _ := net.SplitHostPort(address); port == "443" {
+		listener = r.listeners.secure
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, listener.Addr().String())
+}
+
+func (r running) url() string { return "http://" + r.listeners.plain.Addr().String() }
+
+func startGuard(t *testing.T, cfg config, site *upstream) running {
 	t.Helper()
-	return startGuardIn(t, false, cfg, trusted...)
+	return startGuardIn(t, false, cfg, site)
 }
 
-func startGuardIn(t *testing.T, logOnly bool, cfg config, trusted ...*upstream) running {
+func startGuardIn(t *testing.T, logOnly bool, cfg config, site *upstream) running {
 	t.Helper()
 	dir := t.TempDir()
 	if err := createAuthority(dir); err != nil {
@@ -109,29 +127,37 @@ func startGuardIn(t *testing.T, logOnly bool, cfg config, trusted ...*upstream) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Address = cmp.Or(cfg.Address, "127.0.0.1")
+	cfg.LogOnly = logOnly
+	cfg.DNSListen, cfg.HTTPListen, cfg.TLSListen = "127.0.0.1:0", "127.0.0.1:0", "127.0.0.1:0"
 	journal := &syncedBuffer{}
-	g, err := newGuard(cfg, authority, journal, logOnly)
+	g, err := newGuard(cfg, authority, journal)
 	if err != nil {
 		t.Fatal(err)
 	}
 	upstreamRoots := x509.NewCertPool()
-	for _, u := range trusted {
-		upstreamRoots.AddCert(u.server.Certificate())
+	if site.server.TLS != nil {
+		upstreamRoots.AddCert(site.server.Certificate())
 	}
-	g.transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: upstreamRoots}}
-	proxy := httptest.NewServer(g)
-	t.Cleanup(proxy.Close)
-	proxyURL, _ := url.Parse(proxy.URL)
+	toSite := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, site.hostport())
+	}
+	g.transport = &http.Transport{DialContext: toSite, TLSClientConfig: &tls.Config{RootCAs: upstreamRoots}}
+	g.dial = func(network, _ string) (net.Conn, error) { return net.Dial(network, site.hostport()) }
+	l, err := listen(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go g.serve(l)
+	t.Cleanup(func() {
+		l.dnsPackets.Close()
+		l.dnsStreams.Close()
+		l.plain.Close()
+		l.secure.Close()
+	})
 	clientRoots := x509.NewCertPool()
 	clientRoots.AddCert(authority.cert)
-	return running{guard: g, proxy: proxyURL, roots: clientRoots, journal: journal}
-}
-
-func clientThrough(proxyURL *url.URL, roots *x509.CertPool) *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		Proxy:           http.ProxyURL(proxyURL),
-		TLSClientConfig: &tls.Config{RootCAs: roots},
-	}}
+	return running{guard: g, listeners: l, roots: clientRoots, journal: journal}
 }
 
 func send(t *testing.T, client *http.Client, method, target, contentType, body string) (int, string) {
@@ -160,7 +186,7 @@ func TestAReadIsForwardedAndAWriteIsRefused(t *testing.T) {
 	site := newUpstream(t, true)
 	guarded := startGuard(t, config{}, site)
 	client, journal := guarded.client(), guarded.journal
-	base := "https://" + site.hostport()
+	base := "https://example.com"
 
 	if status, body := send(t, client, "GET", base+"/docs/page?q=1", "", ""); status != 200 || body != "upstream says hello" {
 		t.Fatalf("GET through the guard: %d %q", status, body)
@@ -173,7 +199,7 @@ func TestAReadIsForwardedAndAWriteIsRefused(t *testing.T) {
 		if status != http.StatusForbidden {
 			t.Errorf("%s through the guard: %d, want 403", method, status)
 		}
-		if !strings.Contains(body, "sandbox-proxy egress-allow add 127.0.0.1") {
+		if !strings.Contains(body, "sandbox-proxy egress-allow add example.com") {
 			t.Errorf("%s refusal does not say how it is allowed: %q", method, body)
 		}
 	}
@@ -209,7 +235,7 @@ func TestOversizedHeadersAndUpgradesAreRefused(t *testing.T) {
 		"websocket upgrade": {"Connection": {"Upgrade"}, "Upgrade": {"websocket"}},
 	}
 	for name, header := range cases {
-		request, _ := http.NewRequest("GET", "https://"+site.hostport()+"/", nil)
+		request, _ := http.NewRequest("GET", "https://example.com"+"/", nil)
 		request.Header = header
 		response, err := client.Do(request)
 		if err != nil {
@@ -225,11 +251,11 @@ func TestOversizedHeadersAndUpgradesAreRefused(t *testing.T) {
 	}
 }
 
-func TestTheUpstreamHostIsTheOneAskedOfTheProxy(t *testing.T) {
+func TestTheUpstreamHostIsTheServerNameTheClientAsked(t *testing.T) {
 	site := newUpstream(t, true)
 	client := startGuard(t, config{}, site).client()
 
-	request, _ := http.NewRequest("GET", "https://"+site.hostport()+"/", nil)
+	request, _ := http.NewRequest("GET", "https://example.com"+"/", nil)
 	request.Host = "fronted.example"
 	response, err := client.Do(request)
 	if err != nil {
@@ -237,24 +263,19 @@ func TestTheUpstreamHostIsTheOneAskedOfTheProxy(t *testing.T) {
 	}
 	response.Body.Close()
 	seen := site.requests()
-	if len(seen) != 1 || seen[0].Host != site.hostport() {
-		t.Fatalf("the upstream saw %+v, want the Host the proxy connected to", seen)
+	if len(seen) != 1 || seen[0].Host != "example.com" {
+		t.Fatalf("the upstream saw %+v, want the server name of the TLS handshake", seen)
 	}
 }
 
-func TestAFullAccessHostIsTunnelledUntouched(t *testing.T) {
+func TestAFullAccessHostIsSplicedUntouched(t *testing.T) {
 	site := newUpstream(t, true)
-	guarded := startGuard(t, config{FullAccess: []string{"*.timeplay.test"}})
-	guarded.guard.dial = func(network, _ string) (net.Conn, error) { return net.Dial(network, site.hostport()) }
-	journal := guarded.journal
+	guarded := startGuard(t, config{FullAccess: []string{"example.com"}}, site)
 	upstreamRoots := x509.NewCertPool()
 	upstreamRoots.AddCert(site.server.Certificate())
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:           http.ProxyURL(guarded.proxy),
-		TLSClientConfig: &tls.Config{RootCAs: upstreamRoots, ServerName: "example.com"},
-	}}
+	client := guarded.clientTrusting(upstreamRoots)
 
-	status, body := send(t, client, "POST", "https://api.timeplay.test:443/upload", "application/json", `{"all":"methods"}`)
+	status, body := send(t, client, "POST", "https://example.com/upload", "application/json", `{"all":"methods"}`)
 	if status != 200 || body != "upstream says hello" {
 		t.Fatalf("POST to a full-access host: %d %q", status, body)
 	}
@@ -262,8 +283,8 @@ func TestAFullAccessHostIsTunnelledUntouched(t *testing.T) {
 	if len(seen) != 1 || seen[0].Method != "POST" || seen[0].Body != `{"all":"methods"}` {
 		t.Fatalf("the upstream saw %+v", seen)
 	}
-	entries := journal.entries(t)
-	if len(entries) != 1 || entries[0].Action != "tunnel" || entries[0].Host != "api.timeplay.test:443" {
+	entries := guarded.journal.entries(t)
+	if len(entries) != 1 || entries[0].Action != "tunnel" || entries[0].Host != "example.com" {
 		t.Fatalf("log: %+v", entries)
 	}
 }
@@ -273,7 +294,7 @@ func TestLogOnlyForwardsWhatItWouldRefuse(t *testing.T) {
 	guarded := startGuardIn(t, true, config{}, site)
 	client, journal := guarded.client(), guarded.journal
 
-	if status, _ := send(t, client, "POST", "https://"+site.hostport()+"/api", "application/json", "{}"); status != 200 {
+	if status, _ := send(t, client, "POST", "https://example.com"+"/api", "application/json", "{}"); status != 200 {
 		t.Fatalf("POST in log-only mode: %d, want 200", status)
 	}
 	if seen := site.requests(); len(seen) != 1 || seen[0].Body != "{}" {
@@ -287,12 +308,12 @@ func TestLogOnlyForwardsWhatItWouldRefuse(t *testing.T) {
 
 func TestPlainHTTPFollowsTheSameRules(t *testing.T) {
 	site := newUpstream(t, false)
-	client := startGuard(t, config{}).client()
+	client := startGuard(t, config{}, site).client()
 
-	if status, _ := send(t, client, "GET", "http://"+site.hostport()+"/page", "", ""); status != 200 {
+	if status, _ := send(t, client, "GET", "http://example.com"+"/page", "", ""); status != 200 {
 		t.Fatalf("plain GET: %d", status)
 	}
-	if status, _ := send(t, client, "PUT", "http://"+site.hostport()+"/page", "text/plain", "data"); status != http.StatusForbidden {
+	if status, _ := send(t, client, "PUT", "http://example.com"+"/page", "text/plain", "data"); status != http.StatusForbidden {
 		t.Fatalf("plain PUT: %d, want 403", status)
 	}
 	if seen := site.requests(); len(seen) != 1 {

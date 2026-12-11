@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,16 +11,20 @@ import (
 )
 
 type config struct {
-	Listen         string   `json:"listen"`
-	LogOnlyListen  string   `json:"logOnlyListen"`
-	CACert         string   `json:"caCert"`
-	CAKey          string   `json:"caKey"`
-	FullAccess     []string `json:"fullAccess"`
-	PathAccess     []string `json:"pathAccess"`
-	GitFetchHosts  []string `json:"gitFetchHosts"`
-	QuietHosts     []string `json:"quietHosts"`
-	MaxURLBytes    int      `json:"maxUrlBytes"`
-	MaxHeaderBytes int      `json:"maxHeaderBytes"`
+	Address        string            `json:"address"`
+	LocalNames     map[string]string `json:"localNames"`
+	LogOnly        bool              `json:"logOnly"`
+	DNSListen      string            `json:"dnsListen"`
+	HTTPListen     string            `json:"httpListen"`
+	TLSListen      string            `json:"tlsListen"`
+	CACert         string            `json:"caCert"`
+	CAKey          string            `json:"caKey"`
+	FullAccess     []string          `json:"fullAccess"`
+	PathAccess     []string          `json:"pathAccess"`
+	GitFetchHosts  []string          `json:"gitFetchHosts"`
+	QuietHosts     []string          `json:"quietHosts"`
+	MaxURLBytes    int               `json:"maxUrlBytes"`
+	MaxHeaderBytes int               `json:"maxHeaderBytes"`
 }
 
 const (
@@ -36,9 +41,9 @@ func loadConfig(file string) (config, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("%s: %w", file, err)
 	}
-	if cfg.Listen == "" {
-		cfg.Listen = ":3128"
-	}
+	cfg.DNSListen = cmp.Or(cfg.DNSListen, ":53")
+	cfg.HTTPListen = cmp.Or(cfg.HTTPListen, ":80")
+	cfg.TLSListen = cmp.Or(cfg.TLSListen, ":443")
 	return cfg, nil
 }
 

@@ -29,13 +29,15 @@ case "$1" in
       rm) rm -f "$STUB_STATE/network.${!#}" ;;
       create)
         echo "$*" >> "$STUB_STATE/networks"
-        internal=false
+        internal=false dns=true range=""
         [[ " $* " != *" --internal "* ]] || internal=true
+        [[ " $* " != *" --disable-dns "* ]] || dns=false
         while [ $# -gt 1 ]; do
           [ "$1" != --subnet ] || subnet="$2"
+          [ "$1" != --ip-range ] || range="$2"
           shift
         done
-        echo "$subnet $internal" > "$STUB_STATE/network.$1" ;;
+        echo "$subnet $internal $dns $range" > "$STUB_STATE/network.$1" ;;
     esac ;;
 esac
 STUB
@@ -114,53 +116,59 @@ start_egress() {
 }
 before="$(runs)"
 out="$(start_egress)" || fail "start egress failed: $out"
-[ "$(runs)" = "$((before + 1))" ] || fail "start egress did not create the guard: $out"
-echo "172.30.97.0/24 false" > "$tmp/state/network.sandbox-egress"
+[ "$(runs)" = "$((before + 2))" ] || fail "start egress did not create the enforcing and the log-only guard: $out"
+echo "172.30.97.0/24 true true " > "$tmp/state/network.sandbox-egress"
 networks_before="$(wc -l < "$tmp/state/networks")"
 rm "$tmp/run/sandbox-proxy/egress-guard.json"
 start_egress > /dev/null
-[ "$(wc -l < "$tmp/state/networks")" = "$((networks_before + 1))" ] || fail "a sandbox-egress network that is not internal was kept"
-[ "$(cat "$tmp/state/network.sandbox-egress")" = "172.30.97.0/24 true" ] || fail "sandbox-egress was recreated as: $(cat "$tmp/state/network.sandbox-egress")"
-grep -q -- '--internal --subnet 172.30.97.0/24 sandbox-egress$' "$tmp/state/networks" || fail "the sandbox-egress network is not created internal: $(cat "$tmp/state/networks")"
+[ "$(wc -l < "$tmp/state/networks")" = "$((networks_before + 1))" ] || fail "a sandbox-egress network with podman's DNS was kept"
+[ "$(cat "$tmp/state/network.sandbox-egress")" = "172.30.97.0/24 true false 172.30.97.128-172.30.97.254" ] || fail "sandbox-egress was recreated as: $(cat "$tmp/state/network.sandbox-egress")"
+grep -q -- '--internal --disable-dns --ip-range 172.30.97.128-172.30.97.254 --subnet 172.30.97.0/24 sandbox-egress$' "$tmp/state/networks" || fail "the sandbox-egress network is not created internal, without DNS, leasing above .127: $(cat "$tmp/state/networks")"
 if grep -q -- '--internal.*sandbox-egress-out' "$tmp/state/networks"; then fail "the guard's outside network is internal"; fi
 guard_config="$tmp/run/sandbox-proxy/egress-guard.json"
 [ "$(jq -c '.pathAccess' "$guard_config")" = '["github.com/Zero4573","bitbucket.org/streamsix","git.example.net/team/repo"]' ] || fail "pathAccess: $(jq -c '.pathAccess' "$guard_config")"
 [ "$(jq -c '.gitFetchHosts' "$guard_config")" = '["bitbucket.org","git.example.net","github.com","gitlab.com"]' ] || fail "gitFetchHosts: $(jq -c '.gitFetchHosts' "$guard_config")"
 jq -e '.fullAccess | index("*.timeplay.me") and index("api.anthropic.com")' "$guard_config" > /dev/null || fail "fullAccess: $(jq -c '.fullAccess' "$guard_config")"
 jq -e '.quietHosts | index("http-intake.logs.us5.datadoghq.com") and index("mcp-proxy.anthropic.com")' "$guard_config" > /dev/null || fail "quietHosts: $(jq -c '.quietHosts' "$guard_config")"
-[ "$(jq -r '.listen + " " + .logOnlyListen' "$guard_config")" = ":3128 :3129" ] || fail "guard ports: $(jq -c . "$guard_config")"
+[ "$(jq -c '[.address, .logOnly]' "$guard_config")" = '["172.30.97.2",false]' ] || fail "the enforcing guard: $(jq -c . "$guard_config")"
+[ "$(jq -c '.localNames' "$guard_config")" = '{"registry-proxy":"172.30.97.3","registry-cache":"172.30.97.6","mcp-proxy":"172.30.97.4"}' ] || fail "localNames: $(jq -c '.localNames' "$guard_config")"
+log_guard_config="$tmp/run/sandbox-proxy/egress-guard-log.json"
+[ "$(jq -c '[.address, .logOnly]' "$log_guard_config")" = '["172.30.97.5",true]' ] || fail "the log-only guard: $(jq -c . "$log_guard_config")"
+[ "$(jq -c 'del(.address, .logOnly)' "$log_guard_config")" = "$(jq -c 'del(.address, .logOnly)' "$guard_config")" ] || fail "the two guards' rules differ"
 guarded() {
   PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp" \
     EGRESS_GUARD="$tmp/bin/egress-guard-stub" bash "$here/sandbox-proxy.sh" "$@" 2>&1
 }
 before="$(runs)"
 out="$(guarded egress-allow add late.example.org)" || fail "egress-allow add with a running guard failed: $out"
-[ "$(runs)" = "$((before + 1))" ] || fail "egress-allow add did not restart the running guard: $out"
+[ "$(runs)" = "$((before + 2))" ] || fail "egress-allow add did not restart the running guard: $out"
 jq -e '.fullAccess | index("late.example.org")' "$guard_config" > /dev/null || fail "the restarted guard lacks the added host: $(jq -c '.fullAccess' "$guard_config")"
 guarded egress-allow add late.example.org > /dev/null
-[ "$(runs)" = "$((before + 1))" ] || fail "an unchanged egress list restarted the guard"
+[ "$(runs)" = "$((before + 2))" ] || fail "an unchanged egress list restarted the guard"
 guarded egress-allow remove late.example.org > /dev/null
-[ "$(runs)" = "$((before + 2))" ] || fail "egress-allow remove did not restart the running guard"
+[ "$(runs)" = "$((before + 4))" ] || fail "egress-allow remove did not restart the running guard"
 if jq -e '.fullAccess | index("late.example.org")' "$guard_config" > /dev/null; then fail "the removed host is still in the guard's config"; fi
 guarded push-owner add git@gitlab.com:late-owner > /dev/null
-[ "$(runs)" = "$((before + 3))" ] || fail "push-owner add did not restart the running guard"
+[ "$(runs)" = "$((before + 6))" ] || fail "push-owner add did not restart the running guard"
 jq -e '.pathAccess | index("gitlab.com/late-owner")' "$guard_config" > /dev/null || fail "the restarted guard lacks the new push owner: $(jq -c '.pathAccess' "$guard_config")"
 guarded push-owner remove git@gitlab.com:late-owner > /dev/null
-[ "$(runs)" = "$((before + 4))" ] || fail "push-owner remove did not restart the running guard"
+[ "$(runs)" = "$((before + 8))" ] || fail "push-owner remove did not restart the running guard"
 
-guarded port-relay claude-sandbox-app-ports claude-sandbox-app 127.0.0.1:8080 10.0.0.5:3000 > /dev/null || fail "port-relay failed"
+guarded port-relay claude-sandbox-app-ports 172.30.97.130 127.0.0.1:8080 10.0.0.5:3000 > /dev/null || fail "port-relay failed"
 relay_run="$(cat "$tmp/state/last-run")"
 [[ "$relay_run" == *"--name claude-sandbox-app-ports "* && "$relay_run" == *" -p 127.0.0.1:8080:8080 -p 10.0.0.5:3000:3000 "* ]] || fail "port-relay publishes: $relay_run"
 [[ "$relay_run" == *"--network sandbox-egress-out --network sandbox-egress "* ]] || fail "port-relay networks: $relay_run"
-[[ "$relay_run" == *" relay claude-sandbox-app 8080 3000" ]] || fail "port-relay command: $relay_run"
+[[ "$relay_run" == *" relay 172.30.97.130 8080 3000" ]] || fail "port-relay command: $relay_run"
 for bad in 8080 0.0.0.0 '127.0.0.1:http' ':8080'; do
-  if guarded port-relay relay-name sandbox-name "$bad" > /dev/null; then fail "port-relay accepted '$bad'"; fi
+  if guarded port-relay relay-name 172.30.97.130 "$bad" > /dev/null; then fail "port-relay accepted '$bad'"; fi
 done
-if guarded port-relay relay-name 'bad name' 127.0.0.1:8080 > /dev/null; then fail "port-relay accepted a target with a space"; fi
+for bad in 'bad name' claude-sandbox-app; do
+  if guarded port-relay relay-name "$bad" 127.0.0.1:8080 > /dev/null; then fail "port-relay accepted the target '$bad', not an address"; fi
+done
 
 ca="$(XDG_DATA_HOME="$tmp/data" EGRESS_GUARD="$tmp/bin/egress-guard-stub" proxy sandbox-egress-ca)"
 [ -s "$ca" ] && [ "$ca" = "$tmp/data/sandbox-proxy/egress-ca/ca.crt" ] || fail "sandbox-egress-ca printed '$ca'"
-[ "$(proxy sandbox-egress-proxy)" = http://egress-guard:3128 ] || fail "sandbox-egress-proxy: $(proxy sandbox-egress-proxy)"
-[ "$(proxy sandbox-egress-proxy log)" = http://egress-guard:3129 ] || fail "sandbox-egress-proxy log: $(proxy sandbox-egress-proxy log)"
+[ "$(proxy sandbox-egress-guard)" = 172.30.97.2 ] || fail "sandbox-egress-guard: $(proxy sandbox-egress-guard)"
+[ "$(proxy sandbox-egress-guard log)" = 172.30.97.5 ] || fail "sandbox-egress-guard log: $(proxy sandbox-egress-guard log)"
 
 echo "sandbox-proxy-test: ok"

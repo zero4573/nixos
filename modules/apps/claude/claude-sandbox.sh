@@ -340,25 +340,21 @@ if [[ "$egress_mode" != off ]]; then
   fi
   log "starting the egress guard (SANDBOX_EGRESS=$egress_mode)"
   sandbox-proxy start egress
-  egress_proxy="$(sandbox-proxy sandbox-egress-proxy "$egress_mode")"
+  egress_guard_ip="$(sandbox-proxy sandbox-egress-guard "$egress_mode")"
   egress_ca="$(sandbox-proxy sandbox-egress-ca)"
   ca_bundle="$tmp_dir/ca-bundle.crt"
   cat "$CACERT_BUNDLE" "$egress_ca" > "$ca_bundle"
   mounts+=(-v "$ca_bundle:$ca_bundle:ro")
-  network_flags+=(--network sandbox-egress)
-  no_proxy="localhost,127.0.0.1,::1,registry-proxy,mcp-proxy,egress-guard"
-  if extra_host="$(sandbox-proxy sandbox-extra-host --egress 2>/dev/null)"; then
-    no_proxy+=",${extra_host%%:*}"
-  fi
-  for proxy_var in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; do
-    egress_env_flags+=(-e "$proxy_var=$egress_proxy")
+  network_flags+=(--network sandbox-egress --dns "$egress_guard_ip" --dns-search .)
+  for proxy_var in HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy; do
+    egress_env_flags+=(-e "$proxy_var=")
   done
-  egress_env_flags+=(-e "NO_PROXY=$no_proxy" -e "no_proxy=$no_proxy" -e "SANDBOX_EGRESS=$egress_mode")
+  egress_env_flags+=(-e "SANDBOX_EGRESS=$egress_mode" -e "SANDBOX_EGRESS_GUARD=http://$egress_guard_ip")
   egress_env_flags+=(-e DISABLE_TELEMETRY=1 -e DISABLE_ERROR_REPORTING=1)
   for ca_var in NODE_EXTRA_CA_CERTS CURL_CA_BUNDLE GIT_SSL_CAINFO REQUESTS_CA_BUNDLE NIX_SSL_CERT_FILE; do
     egress_env_flags+=(-e "$ca_var=$ca_bundle")
   done
-  [[ "$egress_mode" == log ]] && warn "SANDBOX_EGRESS=log: nothing is refused; see what would be with: podman logs egress-guard | grep would-deny"
+  [[ "$egress_mode" == log ]] && warn "SANDBOX_EGRESS=log: nothing is refused; see what would be with: podman logs egress-guard-log | grep would-deny"
 fi
 
 proxy_mcp_config=""
@@ -590,7 +586,9 @@ while [[ -z "$pod_name" ]]; do
 done
 log "pod $pod_name"
 if [[ "$egress_mode" != off && ${#port_publishes[@]} -gt 0 ]]; then
-  sandbox-proxy port-relay "$pod_name-ports" "$pod_name" "${port_publishes[@]}"
+  podman pod start "$pod_name" >/dev/null
+  pod_ip="$(podman inspect -f '{{with index .NetworkSettings.Networks "sandbox-egress"}}{{.IPAddress}}{{end}}' "$pod_name-infra")"
+  sandbox-proxy port-relay "$pod_name-ports" "$pod_ip" "${port_publishes[@]}"
   log "ports ${port_publishes[*]} published by $pod_name-ports"
 fi
 

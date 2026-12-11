@@ -59,11 +59,21 @@ crun = ["$crun_path"]
 network_backend = "netavark"
 EOF
 
+inner_container_settings=()
 if [ -n "${REGISTRY_MIRROR_PREFIX:-}" ]; then
-  cat >> /etc/containers/containers.conf <<EOF
-[containers]
-netns = "host"
-EOF
+  inner_container_settings+=('netns = "host"')
+fi
+if [ -n "${SANDBOX_EGRESS_GUARD:-}" ]; then
+  inner_bundle=/run/sandbox-egress/ca-bundle.crt
+  inner_container_settings+=("volumes = [\"$SSL_CERT_FILE:$inner_bundle:ro\"]")
+  inner_bundle_env=()
+  for ca_var in SSL_CERT_FILE NODE_EXTRA_CA_CERTS CURL_CA_BUNDLE GIT_SSL_CAINFO REQUESTS_CA_BUNDLE PIP_CERT; do
+    inner_bundle_env+=("\"$ca_var=$inner_bundle\"")
+  done
+  inner_container_settings+=("env = [$(IFS=,; echo "${inner_bundle_env[*]}")]")
+fi
+if [ ${#inner_container_settings[@]} -gt 0 ]; then
+  printf '[containers]\n%s\n' "$(printf '%s\n' "${inner_container_settings[@]}")" >> /etc/containers/containers.conf
 fi
 
 export XDG_RUNTIME_DIR=/run/user/0
