@@ -48,6 +48,7 @@ _: {
           export SANDBOX_CONFIG_RO_PATHS=${lib.escapeShellArg (lib.concatStringsSep ":" cfg.readOnlyPaths)}
           export KIRO_CLI=${cfg.package}
           ${shared.commonExports}
+          export SANDBOX_CONFIG_EGRESS=${cfg.egress}
           ${shared.reviewBrokerEnv}
           export DEV_TOOLS_BIN=${devToolsEnv}/bin
           export EXTRA_MCP_CONFIG=${lib.escapeShellArg extraMcpConfig}
@@ -78,6 +79,12 @@ _: {
         default = [ ];
         example = [ "TIX_*" ];
         description = "Names (globs) of host environment variables passed into the kiro sandbox; SANDBOX_PASS_ENV in the environment adds more.";
+      };
+
+      egress = lib.mkOption {
+        type = lib.types.enum [ "off" "log" "enforce" ];
+        default = "log";
+        description = "As programs.claudeSandbox.egress, for kiro-sandbox sessions: log until the hosts Kiro posts to are known and allowed (docs/egress-guard.md); SANDBOX_EGRESS at launch overrides it.";
       };
 
       readOnlyPaths = lib.mkOption {

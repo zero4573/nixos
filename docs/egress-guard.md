@@ -19,7 +19,10 @@ no way to send it. A session is behind it when launched with
 | `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` | Claude Code's own telemetry and error reports are POSTs the guard would refuse on every run |
 | `SANDBOX_PORTS` are published by a container `<pod>-ports` (`sandbox-proxy port-relay`, the guard binary's `relay`) on `sandbox-egress-out` and `sandbox-egress` | a pod on an internal network cannot publish ports; the relay forwards host connections to the same port of the pod and is removed with it |
 
-Start with `SANDBOX_EGRESS=log`, work as usual, then read what `enforce` would
+claude-sandbox sessions are enforced by default (`programs.claudeSandbox.egress`)
+and kiro-sandbox sessions are in `log` (`programs.kiroSandbox.egress`);
+`SANDBOX_EGRESS=off|log|enforce` at launch overrides either. To find what a
+tool needs, start with `SANDBOX_EGRESS=log`, work as usual, then read what `enforce` would
 have refused: `podman logs egress-guard | jq -r 'select(.action == "would-deny") | .host' | sort | uniq -c`.
 Add a host that is needed with `sandbox-proxy egress-allow add <host>`; it
 applies at once.

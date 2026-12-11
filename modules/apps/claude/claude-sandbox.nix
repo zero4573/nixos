@@ -272,8 +272,8 @@
 
     options.programs.claudeSandbox.egress = lib.mkOption {
       type = lib.types.enum [ "off" "log" "enforce" ];
-      default = "off";
-      description = "Whether claude-sandbox and kiro-sandbox sessions reach the internet only through sandbox-proxy's egress-guard (docs/egress-guard.md): log refuses nothing and records what enforce would refuse; SANDBOX_EGRESS at launch overrides it.";
+      default = "enforce";
+      description = "Whether claude-sandbox sessions reach the internet only through sandbox-proxy's egress-guard (docs/egress-guard.md): log refuses nothing and records what enforce would refuse; SANDBOX_EGRESS at launch overrides it. kiro-sandbox has its own, programs.kiroSandbox.egress.";
     };
 
     options.programs.claudeSandbox.readOnlyPaths = lib.mkOption {
