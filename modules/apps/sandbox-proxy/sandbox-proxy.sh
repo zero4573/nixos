@@ -367,6 +367,7 @@ start_registry() {
   local fp containers=(registry-proxy registry-cache)
   [ -n "$NPM_PATH" ] && containers+=(npm-proxy)
   fp="$(fingerprint "$ARTIFACTORY_HOST" "$NPM_PATH" "$GO_PATH" "$DOCKER_REPO" "$REGISTRY_PROXY_CADDYFILE")"
+  ensure_egress_network
   if containers_current "$fp" "${containers[@]}"; then
     echo "sandbox-proxy: registry proxies already running for $ARTIFACTORY_HOST"
     return 0
@@ -387,7 +388,6 @@ start_registry() {
   fi
 
   ensure_network "$NETWORK_NAME" "$NETWORK_SUBNET" registry-proxy registry-cache npm-proxy
-  ensure_egress_network
   mkdir -p "$CACHE_DIR"
 
   podman run -d --replace 8>&- \
@@ -917,12 +917,12 @@ start_egress() {
   logging="$(egress_guard_config_json "$EGRESS_LOG_GUARD_IP" true)"
   mkdir -p "$RUNTIME_DIR"
   fp="$(fingerprint "$enforcing" "$logging" "$EGRESS_GUARD" "$(cat "$EGRESS_CA_DIR/ca.crt")")"
+  ensure_egress_network
   if [ -s "$RUNTIME_DIR/egress-guard.json" ] && containers_current "$fp" egress-guard egress-guard-log; then
     echo "sandbox-proxy: egress guard already running with these rules"
     return 0
   fi
 
-  ensure_egress_network
   ensure_network "$EGRESS_OUT_NETWORK_NAME" "$EGRESS_OUT_NETWORK_SUBNET" egress-guard egress-guard-log
   run_egress_guard egress-guard "$EGRESS_GUARD_IP" "$enforcing" "$fp"
   run_egress_guard egress-guard-log "$EGRESS_LOG_GUARD_IP" "$logging" "$fp"
@@ -946,6 +946,7 @@ start_mcp() {
   guard_config="$RUNTIME_DIR/mcp-guard.json"
   fp="$(fingerprint "$config" "$MCP_HOST_PORT" "$MCP_GUARD" "$(cat "$MCP_POLICIES")")"
   write_host_mcp_config
+  ensure_egress_network
   if [ -s "$guard_config" ] && containers_current "$fp" mcp-proxy; then
     if ! host_port_open "$MCP_HOST_PORT"; then
       echo "sandbox-proxy: the MCP proxy runs but 127.0.0.1:$MCP_HOST_PORT refuses connections; recreating it" >&2
@@ -980,7 +981,6 @@ start_mcp() {
   done
 
   ensure_network "$MCP_NETWORK_NAME" "$MCP_NETWORK_SUBNET" mcp-proxy
-  ensure_egress_network
 
   podman run -d --replace 8>&- \
     --label "$FINGERPRINT_LABEL=$fp" \

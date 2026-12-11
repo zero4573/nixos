@@ -21,6 +21,7 @@ case "$1" in
       esac
       shift
     done ;;
+  rm) rm -f "$STUB_STATE/label" ;;
   container) [ "$2" = exists ] && [ -f "$STUB_STATE/container.$3" ] ;;
   network)
     case "$2" in
@@ -81,6 +82,11 @@ for _ in $(seq 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
 out="$(start)"
 [ "$(runs)" = 2 ] || fail "a reachable proxy was recreated: $out"
 grep -q 'MCP proxy already running for: atlassian' <<< "$out" || fail "reachable proxy not reported as running: $out"
+
+echo "172.30.97.0/24 true true " > "$tmp/state/network.sandbox-egress"
+out="$(start)"
+[ "$(cat "$tmp/state/network.sandbox-egress")" = "172.30.97.0/24 true false 172.30.97.128-172.30.97.254" ] || fail "start mcp kept an outdated sandbox-egress: $(cat "$tmp/state/network.sandbox-egress")"
+[ "$(runs)" = 3 ] || fail "the MCP proxy was not recreated with sandbox-egress, which removed it: $out"
 
 proxy() { PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" HOME="$tmp" bash "$here/sandbox-proxy.sh" "$@" 2>&1; }
 
