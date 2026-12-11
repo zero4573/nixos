@@ -113,6 +113,7 @@ nix build .#review-broker                          # runs the review broker's Go
 (cd modules/apps/review-broker/src && go test -race ./...)
 nix build .#mcp-guard                              # runs the MCP guard's Go tests
 (cd modules/apps/sandbox-proxy/mcp-guard && go test ./...)
+nix build .#egress-guard                           # runs the egress guard's Go tests (docs/egress-guard.md)
 ```
 
 `<host>` is one of `framework-work`, `framework-personal`, `vm`. Only `vm` can

@@ -8,6 +8,14 @@
       env.CGO_ENABLED = "0";
       meta.mainProgram = "mcp-guard";
     };
+    packages.egress-guard = pkgs.buildGoModule {
+      pname = "egress-guard";
+      version = "0.1.0";
+      src = ./egress-guard;
+      vendorHash = null;
+      env.CGO_ENABLED = "0";
+      meta.mainProgram = "egress-guard";
+    };
   };
 
   flake.homeModules.sandboxProxy = { pkgs, lib, config, ... }:
