@@ -38,7 +38,7 @@ func TestARefusalIsReportedOnceToTheSessionThatMadeIt(t *testing.T) {
 	if got.Method != "POST" || got.Host != "example.com" || got.Rule != "method" || got.Count != 3 {
 		t.Errorf("the refusal is %+v", got)
 	}
-	if !strings.Contains(got.Unblock, "sandbox-proxy egress-allow add example.com") || strings.Contains(got.Unblock, "push-owner") {
+	if !strings.Contains(got.Unblock, "sandbox-proxy allow web add example.com") || strings.Contains(got.Unblock, "push-owner") {
 		t.Errorf("the refusal's unblock is %q", got.Unblock)
 	}
 	if again := pendingRefusals(t, guarded); len(again) != 0 {
@@ -102,7 +102,7 @@ func TestAForgeRefusalNamesThePushOwner(t *testing.T) {
 	guarded := startGuard(t, config{GitFetchHosts: []string{"example.com"}}, site)
 
 	_, body := send(t, guarded.client(), "POST", "https://example.com"+"/someone/project/issues", "application/json", "{}")
-	for _, want := range []string{"sandbox-proxy push-owner add git@example.com:<owner>", "sandbox-proxy egress-allow add example.com"} {
+	for _, want := range []string{"sandbox-proxy allow push add git@example.com:<owner>", "sandbox-proxy allow web add example.com"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a forge refusal lacks %q: %q", want, body)
 		}
@@ -143,7 +143,7 @@ func TestTheClaudeHookTellsTheAgentWhatWasRefused(t *testing.T) {
 	if said.Specific.Event != "PostToolUseFailure" {
 		t.Errorf("the hook answers for the event %q", said.Specific.Event)
 	}
-	for _, want := range []string{"refused 1 request(s)", "POST to example.com", "sandbox-proxy egress-allow add example.com", "stop and ask the user"} {
+	for _, want := range []string{"refused 1 request(s)", "POST to example.com", "sandbox-proxy allow web add example.com", "stop and ask the user"} {
 		if !strings.Contains(said.Specific.AdditionalContext, want) {
 			t.Errorf("the hook's context lacks %q: %q", want, said.Specific.AdditionalContext)
 		}

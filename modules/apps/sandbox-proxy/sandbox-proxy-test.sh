@@ -90,32 +90,36 @@ out="$(start)"
 
 proxy() { PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" HOME="$tmp" bash "$here/sandbox-proxy.sh" "$@" 2>&1; }
 
-[ -z "$(proxy sandbox-push-owners)" ] || fail "push owners listed before any was added"
-proxy push-owner add git@github.com:acme/ > /dev/null
-proxy push-owner add git@ssh.bitbucket.org:team > /dev/null
-proxy push-owner add git@github.com:acme > /dev/null
-[ "$(proxy sandbox-push-owners)" = $'git@github.com:acme\ngit@ssh.bitbucket.org:team' ] || fail "push owners after add: $(proxy sandbox-push-owners)"
-[ "$(proxy push-owner list)" = "$(proxy sandbox-push-owners)" ] || fail "push-owner list differs from sandbox-push-owners"
+set_allowed() {
+  local file="$tmp/config/sandbox-proxy/allow.json"
+  jq --arg k "$1" --argjson v "$2" '.[$k] = $v' "$file" > "$file.new" && mv "$file.new" "$file"
+}
+
+[ -z "$(proxy allow push list)" ] || fail "push owners listed before any was added"
+proxy allow push add git@github.com:acme/ > /dev/null
+proxy allow push add git@ssh.bitbucket.org:team > /dev/null
+proxy allow push add git@github.com:acme > /dev/null
+[ "$(proxy allow push list)" = $'git@github.com:acme\ngit@ssh.bitbucket.org:team' ] || fail "push owners after add: $(proxy allow push list)"
 for bad in "" github.com:acme https://github.com/acme 'git@github.com:acme/../x' 'git@github.com:a b'; do
-  if proxy push-owner add "$bad" > /dev/null; then fail "push-owner add accepted '$bad'"; fi
+  if proxy allow push add "$bad" > /dev/null; then fail "allow push add accepted '$bad'"; fi
 done
-proxy push-owner remove git@github.com:acme > /dev/null
-[ "$(proxy sandbox-push-owners)" = git@ssh.bitbucket.org:team ] || fail "push owners after remove: $(proxy sandbox-push-owners)"
-echo '["git@ok.example:one","https://evil.example/x"]' > "$tmp/config/sandbox-proxy/push-owners.json"
-[ "$(proxy sandbox-push-owners)" = git@ok.example:one ] || fail "a hand-edited bad push owner is passed on: $(proxy sandbox-push-owners)"
+proxy allow push remove git@github.com:acme > /dev/null
+[ "$(proxy allow push list)" = git@ssh.bitbucket.org:team ] || fail "push owners after remove: $(proxy allow push list)"
+set_allowed push '["git@ok.example:one","https://evil.example/x"]'
+[ "$(proxy allow push list)" = git@ok.example:one ] || fail "a hand-edited bad push owner is passed on: $(proxy allow push list)"
 
 for bad in "" '*' '*.com' 'https://example.org' 'example.org/path' 'exa mple.org' localhost '*.*.example.org' 'a..example.org'; do
-  if proxy egress-allow add "$bad" > /dev/null; then fail "egress-allow add accepted '$bad'"; fi
+  if proxy allow web add "$bad" > /dev/null; then fail "allow web add accepted '$bad'"; fi
 done
-[ -z "$(proxy egress-allow list)" ] || fail "egress hosts listed before any was added"
-proxy egress-allow add '*.TimePlay.me' > /dev/null
-proxy egress-allow add api.example.org > /dev/null
-proxy egress-allow add api.example.org > /dev/null
-[ "$(proxy egress-allow list)" = $'*.timeplay.me\napi.example.org' ] || fail "egress hosts after add: $(proxy egress-allow list)"
-proxy egress-allow remove api.example.org > /dev/null
-[ "$(proxy egress-allow list)" = '*.timeplay.me' ] || fail "egress hosts after remove: $(proxy egress-allow list)"
+[ -z "$(proxy allow web list)" ] || fail "egress hosts listed before any was added"
+proxy allow web add '*.TimePlay.me' > /dev/null
+proxy allow web add api.example.org > /dev/null
+proxy allow web add api.example.org > /dev/null
+[ "$(proxy allow web list)" = $'*.timeplay.me\napi.example.org' ] || fail "egress hosts after add: $(proxy allow web list)"
+proxy allow web remove api.example.org > /dev/null
+[ "$(proxy allow web list)" = '*.timeplay.me' ] || fail "egress hosts after remove: $(proxy allow web list)"
 
-echo '["git@github.com:Zero4573","git@ssh.bitbucket.org:streamsix","git@git.example.net:team/repo"]' > "$tmp/config/sandbox-proxy/push-owners.json"
+set_allowed push '["git@github.com:Zero4573","git@ssh.bitbucket.org:streamsix","git@git.example.net:team/repo"]'
 start_egress() {
   PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp" \
     EGRESS_GUARD="$tmp/bin/egress-guard-stub" bash "$here/sandbox-proxy.sh" start egress 2>&1
@@ -146,30 +150,30 @@ guarded() {
     EGRESS_GUARD="$tmp/bin/egress-guard-stub" bash "$here/sandbox-proxy.sh" "$@" 2>&1
 }
 before="$(runs)"
-out="$(guarded egress-allow add late.example.org)" || fail "egress-allow add with a running guard failed: $out"
-[ "$(runs)" = "$((before + 2))" ] || fail "egress-allow add did not restart the running guard: $out"
+out="$(guarded allow web add late.example.org)" || fail "allow web add with a running guard failed: $out"
+[ "$(runs)" = "$((before + 2))" ] || fail "allow web add did not restart the running guard: $out"
 jq -e '.fullAccess | index("late.example.org")' "$guard_config" > /dev/null || fail "the restarted guard lacks the added host: $(jq -c '.fullAccess' "$guard_config")"
-guarded egress-allow add late.example.org > /dev/null
+guarded allow web add late.example.org > /dev/null
 [ "$(runs)" = "$((before + 2))" ] || fail "an unchanged egress list restarted the guard"
-guarded egress-allow remove late.example.org > /dev/null
-[ "$(runs)" = "$((before + 4))" ] || fail "egress-allow remove did not restart the running guard"
+guarded allow web remove late.example.org > /dev/null
+[ "$(runs)" = "$((before + 4))" ] || fail "allow web remove did not restart the running guard"
 if jq -e '.fullAccess | index("late.example.org")' "$guard_config" > /dev/null; then fail "the removed host is still in the guard's config"; fi
-guarded push-owner add git@gitlab.com:late-owner > /dev/null
-[ "$(runs)" = "$((before + 6))" ] || fail "push-owner add did not restart the running guard"
+guarded allow push add git@gitlab.com:late-owner > /dev/null
+[ "$(runs)" = "$((before + 6))" ] || fail "allow push add did not restart the running guard"
 jq -e '.pathAccess | index("gitlab.com/late-owner")' "$guard_config" > /dev/null || fail "the restarted guard lacks the new push owner: $(jq -c '.pathAccess' "$guard_config")"
-guarded push-owner remove git@gitlab.com:late-owner > /dev/null
-[ "$(runs)" = "$((before + 8))" ] || fail "push-owner remove did not restart the running guard"
+guarded allow push remove git@gitlab.com:late-owner > /dev/null
+[ "$(runs)" = "$((before + 8))" ] || fail "allow push remove did not restart the running guard"
 
-guarded port-relay claude-sandbox-app-ports 172.30.97.130 127.0.0.1:8080 10.0.0.5:3000 > /dev/null || fail "port-relay failed"
+guarded sandbox-port-relay claude-sandbox-app-ports 172.30.97.130 127.0.0.1:8080 10.0.0.5:3000 > /dev/null || fail "sandbox-port-relay failed"
 relay_run="$(cat "$tmp/state/last-run")"
-[[ "$relay_run" == *"--name claude-sandbox-app-ports "* && "$relay_run" == *" -p 127.0.0.1:8080:8080 -p 10.0.0.5:3000:3000 "* ]] || fail "port-relay publishes: $relay_run"
-[[ "$relay_run" == *"--network sandbox-egress-out --network sandbox-egress "* ]] || fail "port-relay networks: $relay_run"
-[[ "$relay_run" == *" relay 172.30.97.130 8080 3000" ]] || fail "port-relay command: $relay_run"
+[[ "$relay_run" == *"--name claude-sandbox-app-ports "* && "$relay_run" == *" -p 127.0.0.1:8080:8080 -p 10.0.0.5:3000:3000 "* ]] || fail "sandbox-port-relay publishes: $relay_run"
+[[ "$relay_run" == *"--network sandbox-egress-out --network sandbox-egress "* ]] || fail "sandbox-port-relay networks: $relay_run"
+[[ "$relay_run" == *" relay 172.30.97.130 8080 3000" ]] || fail "sandbox-port-relay command: $relay_run"
 for bad in 8080 0.0.0.0 '127.0.0.1:http' ':8080'; do
-  if guarded port-relay relay-name 172.30.97.130 "$bad" > /dev/null; then fail "port-relay accepted '$bad'"; fi
+  if guarded sandbox-port-relay relay-name 172.30.97.130 "$bad" > /dev/null; then fail "sandbox-port-relay accepted '$bad'"; fi
 done
 for bad in 'bad name' claude-sandbox-app; do
-  if guarded port-relay relay-name "$bad" 127.0.0.1:8080 > /dev/null; then fail "port-relay accepted the target '$bad', not an address"; fi
+  if guarded sandbox-port-relay relay-name "$bad" 127.0.0.1:8080 > /dev/null; then fail "sandbox-port-relay accepted the target '$bad', not an address"; fi
 done
 
 ca="$(XDG_DATA_HOME="$tmp/data" EGRESS_GUARD="$tmp/bin/egress-guard-stub" proxy sandbox-egress-ca)"

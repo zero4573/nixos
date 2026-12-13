@@ -160,9 +160,9 @@ func (p *policy) isQuiet(host string) bool {
 
 func (p *policy) unblock(host string) string {
 	host = strings.ToLower(host)
-	wholeHost := fmt.Sprintf("`sandbox-proxy egress-allow add %s` lets every sandbox send anything to %s", host, host)
+	wholeHost := fmt.Sprintf("`sandbox-proxy allow web add %s` lets every sandbox send anything to %s", host, host)
 	if matchesAny(p.gitFetchHosts, host) {
-		return fmt.Sprintf("`sandbox-proxy push-owner add git@%s:<owner>` allows every method under https://%s/<owner>/ and pushes to it, while %s, every account on it included", host, host, wholeHost)
+		return fmt.Sprintf("`sandbox-proxy allow push add git@%s:<owner>` allows every method under https://%s/<owner>/ and pushes to it, while %s, every account on it included", host, host, wholeHost)
 	}
 	return wholeHost
 }

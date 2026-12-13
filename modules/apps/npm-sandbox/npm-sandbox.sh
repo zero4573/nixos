@@ -34,7 +34,7 @@ node_version="$(awk '{print $2}' <<< "$current_line")"
 mounts=(-v "$project_root:$project_root:rw")
 network_flags=()
 tmp_dir=""
-if command -v sandbox-proxy >/dev/null 2>&1 && sandbox-proxy configured; then
+if command -v sandbox-proxy >/dev/null 2>&1 && sandbox-proxy sandbox-configured; then
   sandbox-proxy start registry
 
   tmp_dir="$(mktemp -d)"

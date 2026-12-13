@@ -74,7 +74,7 @@ warning. Lists given in the environment add to the configured ones.
 | Variable | Effect |
 |---|---|
 | `SANDBOX_PORTS=3000,5173` | publish these ports on the same host ports, on 127.0.0.1 unless an IPv4 address is given (otherwise the port is open to the whole network) |
-| `SANDBOX_EGRESS=enforce` | the session's only network is the internal `sandbox-egress`, and egress-guard is its DNS server, so HTTP(S) on ports 80 and 443 goes through the guard ([egress-guard.md](egress-guard.md)), which forwards reads anywhere and writes only to `sandbox-proxy egress-allow` hosts and the push owners. `log` refuses nothing and records what would be refused; `off` is no guard. Default: `programs.claudeSandbox.egress` (`enforce`), and for kiro-sandbox `programs.kiroSandbox.egress` (`log`, until the hosts Kiro posts to are allowed) |
+| `SANDBOX_EGRESS=enforce` | the session's only network is the internal `sandbox-egress`, and egress-guard is its DNS server, so HTTP(S) on ports 80 and 443 goes through the guard ([egress-guard.md](egress-guard.md)), which forwards reads anywhere and writes only to `sandbox-proxy allow web` hosts and the push owners. `log` refuses nothing and records what would be refused; `off` is no guard. Default: `programs.claudeSandbox.egress` (`enforce`), and for kiro-sandbox `programs.kiroSandbox.egress` (`log`, until the hosts Kiro posts to are allowed) |
 | `SANDBOX_NAME=<label>` | pod `<agent>-sandbox-<label>` instead of `<repo>-<folder>` |
 | `SANDBOX_QUIET=1` | only warnings while launching |
 | `SANDBOX_PASS_ENV="A_* B"` | more host variables to pass in (name globs), added to `programs.<agent>Sandbox.passEnv` |
@@ -223,7 +223,7 @@ sockets mounted in. Neither a host SSH key nor the host agent is ever reachable.
   (`GIT_SSH_BROKER_REWRITABLE_BRANCHES` / `_IDENTITY_EMAILS`, colon-separated,
   since neither ref names nor emails contain a colon).
 - A push only goes to a push owner (`git@<host>:<owner>`), kept on the host with
-  `sandbox-proxy push-owner add|remove|list`, not in Nix; with none, no session
+  `sandbox-proxy allow push add|remove|list`, not in Nix; with none, no session
   can push. In Claude sessions a managed `PreToolUse` hook also refuses adding
   a remote, or pushing to an address, outside them, resolves the remotes of
   every `git push` and `jj git push` first, and refuses any push that is not
@@ -234,7 +234,7 @@ sockets mounted in. Neither a host SSH key nor the host agent is ever reachable.
   `SANDBOX_SIGNING_KEYS` (public halves mounted read-only), through the host's
   `SSH_AUTH_SOCK` or `GIT_SSH_BROKER_UPSTREAM_AGENT`. `~/.ssh/allowed_signers` is
   mounted read-only for verifying signatures. It also signs anything, SSH
-  logins included, with the `sandbox-proxy ssh-login` keys (or `SANDBOX_LOGIN_KEYS`),
+  logins included, with the `sandbox-proxy login-key` keys (or `SANDBOX_LOGIN_KEYS`),
   so the sandbox's `ssh` reaches dev hosts without a password; then
   `~/.ssh/known_hosts` is mounted read-only too. Login keys alone start the
   agent but leave commit signing off.

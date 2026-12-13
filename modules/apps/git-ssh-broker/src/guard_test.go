@@ -93,7 +93,7 @@ func TestGuardRefuses(t *testing.T) {
 			t.Errorf("%s: allowed", command)
 		}
 	}
-	if err := (pushPolicy{}).checkCommand("git remote add o git@github.com:me/tool.git", t.TempDir()); err == nil || !strings.Contains(err.Error(), "sandbox-proxy push-owner add") {
+	if err := (pushPolicy{}).checkCommand("git remote add o git@github.com:me/tool.git", t.TempDir()); err == nil || !strings.Contains(err.Error(), "sandbox-proxy allow push add") {
 		t.Errorf("no push owner: want a refusal naming the command that adds one, got %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestGuardHook(t *testing.T) {
 		t.Errorf("an allowed remote exits %d: %s", code, msg)
 	}
 	code, msg := run(owners, "Bash", "git remote add evil git@evil.example:x/y.git")
-	if code != 2 || !strings.Contains(msg, "git@evil.example:x/y.git is outside") || !strings.Contains(msg, "allowed: git@github.com:me, git@ssh.bitbucket.org:team") || !strings.Contains(msg, "sandbox-proxy push-owner add git@<host>:<owner>` on the host") {
+	if code != 2 || !strings.Contains(msg, "git@evil.example:x/y.git is outside") || !strings.Contains(msg, "allowed: git@github.com:me, git@ssh.bitbucket.org:team") || !strings.Contains(msg, "sandbox-proxy allow push add git@<host>:<owner>` on the host") {
 		t.Errorf("a refused remote exits %d with %q", code, msg)
 	}
 	if code, _ := run(filepath.Join(t.TempDir(), "missing"), "Bash", "git remote add o git@github.com:me/tool.git"); code != 2 {

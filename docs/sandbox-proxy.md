@@ -33,7 +33,7 @@ sequenceDiagram
     participant S as sandbox-proxy start
     participant O as 1Password
     participant K as proxy containers
-    L->>S: configured? mcp-configured?
+    L->>S: sandbox-configured? sandbox-mcp-configured?
     L->>S: start (flock: concurrent starts take turns)
     S->>K: running with the same fingerprint?
     alt up to date
@@ -129,7 +129,7 @@ encoded or unreadable bodies.
 - Registries: `sandbox-proxy host-login <host> --npm-repo <repo> --go-repo <repo>
   --docker-repo <repo> [--maven-repo <repo>]` (here `java-virtual`), with a 1Password item titled like the Artifactory host
   (username and password fields).
-- MCP servers: `sandbox-proxy mcp add <name> --url <url> --op-item <item>
+- MCP servers: `sandbox-proxy mcp-server add <name> --url <url> --op-item <item>
   [--auth basic|bearer]` stores the server (no secrets) in
   `~/.config/sandbox-proxy/mcp-servers.json`. The mcp-proxy serves
   `http://mcp-proxy:8080/<name>` and injects the `Authorization` header. kiro's v3 engine
@@ -144,14 +144,14 @@ encoded or unreadable bodies.
 - Anything inside a claude-sandbox or kiro-sandbox (agent, install script,
   nested container) can call the MCP proxy as you, so each token's scopes are
   the real limit: keep them read-only, except ticket creation if wanted.
-- Push owners for the sandboxes: `sandbox-proxy push-owner add
+- Push owners for the sandboxes: `sandbox-proxy allow push add
   git@<host>:<owner>` (or `<owner>/<repo>`), `remove`, `list`, kept in
-  `~/.config/sandbox-proxy/push-owners.json`; git-ssh-broker refuses a push
+  `~/.config/sandbox-proxy/allow.json`, key `push`; git-ssh-broker refuses a push
   anywhere else, and every push while the list is empty (see
   [git-ssh-broker](./git-ssh-broker.md)).
-- SSH login keys for the sandboxes: `sandbox-proxy ssh-login add <name>
+- SSH login keys for the sandboxes: `sandbox-proxy login-key add <name>
   (--file <key.pub> | --op-item <item>)` stores a public key in
-  `~/.config/sandbox-proxy/ssh-login-keys.json`; git-ssh-broker's agent then
+  `~/.config/sandbox-proxy/login-keys.json`; git-ssh-broker's agent then
   lets sandboxes log in with it through the host's agent. No container is
   involved; see [git-ssh-broker](./git-ssh-broker.md#login-keys) for the risk.
 - The npm cache keeps every tarball fetched; `sandbox-proxy prune [--days N]` (default 60) drops
@@ -173,7 +173,7 @@ sandbox, `tix sync` through the host loopback routes.
 3. Store it in a 1Password *Login* item titled `mcp.atlassian.com` (username =
    email, password = token; an "API Credential" item won't do, its secret field
    isn't named `password`).
-4. `sandbox-proxy mcp add atlassian --url https://mcp.atlassian.com/v2/mcp
+4. `sandbox-proxy mcp-server add atlassian --url https://mcp.atlassian.com/v2/mcp
    --op-item mcp.atlassian.com`. Basic auth is what Rovo expects for personal
    tokens; bearer is for service-account keys.
 

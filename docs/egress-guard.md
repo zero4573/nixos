@@ -23,14 +23,14 @@ request itself: the server name of the TLS hello, or the HTTP `Host`.
 | the CA bundle plus the guard's authority replaces the bundle (`SSL_CERT_FILE`, `/etc/ssl/certs`, `/etc/pki`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `REQUESTS_CA_BUNDLE`, `NIX_SSL_CERT_FILE`) | the guard decrypts HTTPS to see the method |
 | the nested podman's `containers.conf` mounts that bundle at `/run/sandbox-egress/ca-bundle.crt` in every container, and sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `REQUESTS_CA_BUNDLE` and `PIP_CERT` to it | containers started in the session resolve with the session's DNS, so they reach the guard too. The image's own bundle is left alone: a file mounted over it makes `update-ca-certificates` (and so `apt-get install ca-certificates`) fail with "Resource busy" |
 | `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` | Claude Code's own telemetry and error reports are POSTs the guard would refuse on every run |
-| `SANDBOX_PORTS` are published by a container `<pod>-ports` (`sandbox-proxy port-relay`, the guard binary's `relay`) on `sandbox-egress-out` and `sandbox-egress` | a pod on an internal network cannot publish ports; the pod is started first, and the relay forwards host connections to the same port of the pod's address there, and is removed with it |
+| `SANDBOX_PORTS` are published by a container `<pod>-ports` (`sandbox-proxy sandbox-port-relay`, the guard binary's `relay`) on `sandbox-egress-out` and `sandbox-egress` | a pod on an internal network cannot publish ports; the pod is started first, and the relay forwards host connections to the same port of the pod's address there, and is removed with it |
 
 claude-sandbox sessions are enforced by default (`programs.claudeSandbox.egress`)
 and kiro-sandbox sessions are in `log` (`programs.kiroSandbox.egress`);
 `SANDBOX_EGRESS=off|log|enforce` at launch overrides either. To find what a
 tool needs, start with `SANDBOX_EGRESS=log`, work as usual, then read what `enforce` would
 have refused: `podman logs egress-guard-log | jq -r 'select(.action == "would-deny") | .host' | sort | uniq -c`.
-Add a host that is needed with `sandbox-proxy egress-allow add <host>`; it
+Add a host that is needed with `sandbox-proxy allow web add <host>`; it
 applies at once.
 
 ### A refusal reaches the agent
@@ -46,8 +46,8 @@ forwarded like any request.
 A managed Claude hook (`egress-guard claude-hook`, after every Bash call,
 `PostToolUse` and `PostToolUseFailure`) asks for it in an `enforce` session and
 adds what was refused to the agent's context: the request, the command the
-user runs on the host to allow it (`sandbox-proxy egress-allow add <host>`,
-and for a forge `sandbox-proxy push-owner add git@<host>:<owner>` first), and
+user runs on the host to allow it (`sandbox-proxy allow web add <host>`,
+and for a forge `sandbox-proxy allow push add git@<host>:<owner>` first), and
 that the agent stops and asks instead of retrying or finding another route.
 The 403 body says the same, for a tool that prints it.
 
@@ -79,7 +79,7 @@ Known gaps of a guarded session:
 - A TLS hello that names no server is closed. Names get no IPv6 answer, and
   HTTP/3 has no way out, so clients use HTTP/1.1 or HTTP/2 over TCP.
 - Claude's claude.ai connectors (`mcp-proxy.anthropic.com`) and telemetry are
-  refused, as any POST is. `sandbox-proxy egress-allow add
+  refused, as any POST is. `sandbox-proxy allow web add
   mcp-proxy.anthropic.com` allows the connectors, and with them whatever they
   can send.
 - Kiro's endpoints are not built in: run it with `log` first and allow the
@@ -117,16 +117,16 @@ so a name it is asked carries nothing out.
 Their config is generated at each start
 (`$XDG_RUNTIME_DIR/sandbox-proxy/egress-guard.json` and `egress-guard-log.json`,
 which differ in `address` and `logOnly`) and a change recreates the containers.
-`egress-allow add|remove` and `push-owner add|remove` do that themselves when
+`allow web|ssh|push add|remove` do that themselves when
 the guards are running, so a rule applies to running sandboxes at once; the
 restart closes the connections open through a guard (a session's request in
 flight fails and is retried), and an unchanged list restarts nothing:
 
 - `fullAccess`: the hosts Claude Code signs in and talks to
   (`api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`,
-  `claude.ai`) and the user's list, `sandbox-proxy egress-allow add|remove|list
-  <host|*.domain>` (`~/.config/sandbox-proxy/egress-allow.json`).
-- `pathAccess`: one entry per push owner (`sandbox-proxy push-owner`), so
+  `claude.ai`) and the user's list, `sandbox-proxy allow web add|remove|list
+  <host|*.domain>` (`~/.config/sandbox-proxy/allow.json`, key `web`).
+- `pathAccess`: one entry per push owner (`sandbox-proxy allow push`), so
   `git@github.com:zero4573` also allows every method under
   `https://github.com/zero4573/`; `ssh.bitbucket.org` maps to `bitbucket.org`.
 - `gitFetchHosts`: github.com, gitlab.com, bitbucket.org and the push owners'
@@ -147,7 +147,7 @@ only and mounted into the guard containers alone.
 | any method under a `pathAccess` entry (`github.com/zero4573`) | forwarded; the entry is a host and a whole path component, so `github.com/zero4573x` and another host are outside it |
 | `POST .../git-upload-pack` with git's content type to a `gitFetchHosts` host | forwarded, so `git clone` and `git fetch` over HTTPS work from the forges |
 | `GET` and `HEAD` to anywhere | forwarded when it has no body, is no connection upgrade, and its URL and headers are under `maxUrlBytes` (4096) and `maxHeaderBytes` (16384) |
-| anything else | 403 naming `sandbox-proxy egress-allow add <host>`, nothing reaches the site, and the session is told (above) |
+| anything else | 403 naming `sandbox-proxy allow web add <host>`, nothing reaches the site, and the session is told (above) |
 
 A `*.domain` entry covers every subdomain and not the domain itself. A path
 that holds `;`, `\`, `..` or an encoded dot, slash, backslash, semicolon or

@@ -13,8 +13,8 @@ MCP_PROXY_PORT=8080
 MCP_HOST_PORT="${SANDBOX_PROXY_MCP_HOST_PORT:-47180}"
 MCP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-servers.json"
 MCP_HOST_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/mcp-host.json"
-SSH_LOGIN_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/ssh-login-keys.json"
-PUSH_OWNERS_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/push-owners.json"
+LOGIN_KEYS_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/login-keys.json"
+ALLOW_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/allow.json"
 
 EGRESS_NETWORK_NAME="sandbox-egress"
 EGRESS_NETWORK_SUBNET="172.30.97.0/24"
@@ -26,7 +26,6 @@ EGRESS_LOG_GUARD_IP="172.30.97.5"
 EGRESS_REGISTRY_CACHE_IP="172.30.97.6"
 EGRESS_OUT_NETWORK_NAME="sandbox-egress-out"
 EGRESS_OUT_NETWORK_SUBNET="172.30.96.0/24"
-EGRESS_ALLOW_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/sandbox-proxy/egress-allow.json"
 EGRESS_CA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-proxy/egress-ca"
 EGRESS_BUILT_IN_HOSTS='["api.anthropic.com","console.anthropic.com","platform.claude.com","claude.ai"]'
 EGRESS_FORGES='["github.com","gitlab.com","bitbucket.org"]'
@@ -45,7 +44,26 @@ Usage:
   sandbox-proxy stop
   sandbox-proxy prune [--days N]   (drop npm-cache tarballs unused for N days, default 60)
   sandbox-proxy status
-  sandbox-proxy configured   (silent; exit 0/1, used by the sandbox wrappers)
+
+What a sandbox may reach (~/.config/sandbox-proxy/allow.json), each <kind> add|remove|list:
+  sandbox-proxy allow web <add|remove|list> <host|*.domain>   (every method on ports 80
+                                        and 443 from a sandbox behind egress-guard, untouched)
+  sandbox-proxy allow ssh <add|remove|list> <host|*.domain>   (ssh on port 22 from a
+                                        sandbox behind egress-guard)
+  sandbox-proxy allow push <add|remove|list> <git@host:owner[/repo]>   (where the sandboxes
+                                        may push and add remotes; none: no push)
+
+Credentials, each add|remove|list:
+  sandbox-proxy login-key add <name> (--file <key.pub> | --op-item <1password SSH key item>)
+  sandbox-proxy login-key <remove|list> [<name>]   (~/.config/sandbox-proxy/login-keys.json)
+  sandbox-proxy mcp-server add <name> --url <url> --op-item <1password item> [--auth basic|bearer]
+  sandbox-proxy mcp-server <remove|list> [<name>]   (~/.config/sandbox-proxy/mcp-servers.json)
+  sandbox-proxy host-mcp-config   (the same servers at 127.0.0.1:$MCP_HOST_PORT;
+                                   also kept in ~/.config/sandbox-proxy/mcp-host.json)
+
+Used by the sandbox wrappers:
+  sandbox-proxy sandbox-configured       (silent; exit 0/1)
+  sandbox-proxy sandbox-mcp-configured   (silent; exit 0/1)
   sandbox-proxy sandbox-npmrc
   sandbox-proxy sandbox-goproxy
   sandbox-proxy sandbox-docker-prefix
@@ -54,33 +72,14 @@ Usage:
   sandbox-proxy sandbox-gradle-init
   sandbox-proxy sandbox-extra-host [--egress]   (--egress: registry-proxy's address on
                                                  the sandbox-egress network)
-  sandbox-proxy mcp add <name> --url <url> --op-item <1password item> [--auth basic|bearer]
-  sandbox-proxy mcp remove <name>
-  sandbox-proxy mcp list
-  sandbox-proxy mcp-configured   (silent; exit 0/1, used by claude-sandbox)
   sandbox-proxy sandbox-mcp-config
-  sandbox-proxy host-mcp-config   (the same servers at 127.0.0.1:$MCP_HOST_PORT;
-                                   also kept in ~/.config/sandbox-proxy/mcp-host.json)
-  sandbox-proxy ssh-login add <name> (--file <key.pub> | --op-item <1password SSH key item>)
-  sandbox-proxy ssh-login remove <name>
-  sandbox-proxy ssh-login list
-  sandbox-proxy sandbox-ssh-login-keys <dir>   (writes <dir>/<name>.pub, prints
-                                                the paths; used by claude-sandbox)
-  sandbox-proxy push-owner add <git@host:owner[/repo]>   (where the sandboxes may push
-                                                and add remotes; none: no push)
-  sandbox-proxy push-owner remove <git@host:owner[/repo]>
-  sandbox-proxy push-owner list
-  sandbox-proxy sandbox-push-owners   (one per line; used by claude-sandbox)
-  sandbox-proxy egress-allow add <host|*.domain>   (every method to that host from a
-                                                sandbox behind egress-guard, untouched)
-  sandbox-proxy egress-allow remove <host|*.domain>
-  sandbox-proxy egress-allow list
+  sandbox-proxy sandbox-login-keys <dir>   (writes <dir>/<name>.pub, prints the paths)
   sandbox-proxy sandbox-egress-guard [log]   (the address a guarded sandbox resolves
                                               every name with; log: the guard that
                                               refuses nothing)
   sandbox-proxy sandbox-egress-ca   (path of the guard's CA certificate, created once)
-  sandbox-proxy port-relay <container> <sandbox-ip> <ip>:<port>...   (publishes the ports
-                                              of a guarded sandbox, which cannot
+  sandbox-proxy sandbox-port-relay <container> <sandbox-ip> <ip>:<port>...   (publishes the
+                                              ports of a guarded sandbox, which cannot
                                               publish its own; removed with podman rm)
 USAGE
 }
@@ -348,11 +347,11 @@ cmd_start() {
     start_egress
     return 0
   fi
-  if [ "$only" != mcp ] && cmd_configured; then
+  if [ "$only" != mcp ] && cmd_sandbox_configured; then
     start_registry
     started=1
   fi
-  if [ "$only" != registry ] && cmd_mcp_configured; then
+  if [ "$only" != registry ] && cmd_sandbox_mcp_configured; then
     start_mcp
     started=1
   fi
@@ -472,7 +471,7 @@ cmd_status() {
   podman ps --filter "name=^egress-guard(-log)?$" --noheading
 }
 
-cmd_configured() {
+cmd_sandbox_configured() {
   discover_config
   [ -n "$ARTIFACTORY_HOST" ]
 }
@@ -590,7 +589,7 @@ cmd_mcp() {
     remove)
       local name="${1:-}"
       if ! valid_mcp_name "$name"; then
-        echo "sandbox-proxy: mcp remove requires a server name" >&2
+        echo "sandbox-proxy: mcp-server remove requires a server name" >&2
         exit 1
       fi
       mkdir -p "$(dirname "$MCP_CONFIG")"
@@ -609,7 +608,7 @@ cmd_mcp() {
 cmd_mcp_add() {
   local name="${1:-}" url="" op_item="" auth="basic"
   if ! valid_mcp_name "$name"; then
-    echo "sandbox-proxy: mcp add requires a name matching [a-z0-9-]+" >&2
+    echo "sandbox-proxy: mcp-server add requires a name matching [a-z0-9-]+" >&2
     exit 1
   fi
   shift
@@ -618,7 +617,7 @@ cmd_mcp_add() {
       --url) url="${2:-}"; shift 2 ;;
       --op-item) op_item="${2:-}"; shift 2 ;;
       --auth) auth="${2:-}"; shift 2 ;;
-      *) echo "sandbox-proxy: unknown mcp add option: $1" >&2; exit 1 ;;
+      *) echo "sandbox-proxy: unknown mcp-server add option: $1" >&2; exit 1 ;;
     esac
   done
   if ! [[ "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
@@ -644,41 +643,41 @@ cmd_mcp_add() {
   echo "sandbox-proxy: added MCP server '$name' -> $url (the proxy is updated on the next sandbox start; running sandboxes need a restart to see it)"
 }
 
-ssh_login_config_json() {
-  if [ -s "$SSH_LOGIN_CONFIG" ]; then cat "$SSH_LOGIN_CONFIG"; else echo '{}'; fi
+login_keys_config_json() {
+  if [ -s "$LOGIN_KEYS_CONFIG" ]; then cat "$LOGIN_KEYS_CONFIG"; else echo '{}'; fi
 }
 
 valid_public_key() {
   [[ "$1" =~ ^(ssh-[a-z0-9-]+|ecdsa-sha2-nistp[0-9]+|sk-[a-z0-9@.-]+)\ [A-Za-z0-9+/]+=*(\ [^[:cntrl:]]*)?$ ]]
 }
 
-cmd_ssh_login() {
+cmd_login_key() {
   local sub="${1:-}" name
   shift || true
   case "$sub" in
-    add) cmd_ssh_login_add "$@" ;;
+    add) cmd_login_key_add "$@" ;;
     remove)
       name="${1:-}"
       if ! valid_mcp_name "$name"; then
-        echo "sandbox-proxy: ssh-login remove requires a key name" >&2
+        echo "sandbox-proxy: login-key remove requires a key name" >&2
         exit 1
       fi
-      mkdir -p "$(dirname "$SSH_LOGIN_CONFIG")"
-      ssh_login_config_json | jq --arg n "$name" 'del(.[$n])' > "$SSH_LOGIN_CONFIG.tmp"
-      mv "$SSH_LOGIN_CONFIG.tmp" "$SSH_LOGIN_CONFIG"
+      mkdir -p "$(dirname "$LOGIN_KEYS_CONFIG")"
+      login_keys_config_json | jq --arg n "$name" 'del(.[$n])' > "$LOGIN_KEYS_CONFIG.tmp"
+      mv "$LOGIN_KEYS_CONFIG.tmp" "$LOGIN_KEYS_CONFIG"
       echo "sandbox-proxy: removed SSH login key '$name' (running sandboxes keep it until restarted)"
       ;;
     list)
-      ssh_login_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.source)\t\(.value.publicKey)"'
+      login_keys_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.source)\t\(.value.publicKey)"'
       ;;
     *) usage; exit 1 ;;
   esac
 }
 
-cmd_ssh_login_add() {
+cmd_login_key_add() {
   local name="${1:-}" file="" op_item="" key source
   if ! valid_mcp_name "$name"; then
-    echo "sandbox-proxy: ssh-login add requires a name matching [a-z0-9-]+" >&2
+    echo "sandbox-proxy: login-key add requires a name matching [a-z0-9-]+" >&2
     exit 1
   fi
   shift
@@ -686,7 +685,7 @@ cmd_ssh_login_add() {
     case "$1" in
       --file) file="${2:-}"; shift 2 ;;
       --op-item) op_item="${2:-}"; shift 2 ;;
-      *) echo "sandbox-proxy: unknown ssh-login add option: $1" >&2; exit 1 ;;
+      *) echo "sandbox-proxy: unknown login-key add option: $1" >&2; exit 1 ;;
     esac
   done
   if [ -n "$file" ] && [ -z "$op_item" ]; then
@@ -704,98 +703,64 @@ cmd_ssh_login_add() {
     fi
     source="1password:$op_item"
   else
-    echo "sandbox-proxy: ssh-login add takes one of --file or --op-item" >&2
+    echo "sandbox-proxy: login-key add takes one of --file or --op-item" >&2
     exit 1
   fi
   if ! valid_public_key "$key"; then
     echo "sandbox-proxy: not an OpenSSH public key: $key" >&2
     exit 1
   fi
-  mkdir -p "$(dirname "$SSH_LOGIN_CONFIG")"
-  ssh_login_config_json | jq --arg n "$name" --arg k "$key" --arg s "$source" \
-    '.[$n] = {publicKey: $k, source: $s}' > "$SSH_LOGIN_CONFIG.tmp"
-  mv "$SSH_LOGIN_CONFIG.tmp" "$SSH_LOGIN_CONFIG"
+  mkdir -p "$(dirname "$LOGIN_KEYS_CONFIG")"
+  login_keys_config_json | jq --arg n "$name" --arg k "$key" --arg s "$source" \
+    '.[$n] = {publicKey: $k, source: $s}' > "$LOGIN_KEYS_CONFIG.tmp"
+  mv "$LOGIN_KEYS_CONFIG.tmp" "$LOGIN_KEYS_CONFIG"
   echo "sandbox-proxy: added SSH login key '$name' (new sandboxes can log in with it; running ones need a restart)"
 }
 
-cmd_sandbox_ssh_login_keys() {
+cmd_sandbox_login_keys() {
   local dir="${1:-}" name key
   if [ -z "$dir" ] || [ ! -d "$dir" ]; then
-    echo "sandbox-proxy: sandbox-ssh-login-keys requires an existing directory" >&2
+    echo "sandbox-proxy: sandbox-login-keys requires an existing directory" >&2
     exit 1
   fi
   while IFS=$'\t' read -r name key; do
     if ! valid_mcp_name "$name" || ! valid_public_key "$key"; then continue; fi
     printf '%s\n' "$key" > "$dir/$name.pub"
     printf '%s\n' "$dir/$name.pub"
-  done < <(ssh_login_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.publicKey)"')
+  done < <(login_keys_config_json | jq -r 'to_entries[] | "\(.key)\t\(.value.publicKey)"')
 }
 
-push_owners_config_json() {
-  if [ -s "$PUSH_OWNERS_CONFIG" ]; then cat "$PUSH_OWNERS_CONFIG"; else echo '[]'; fi
+allow_config_json() {
+  if [ -s "$ALLOW_CONFIG" ]; then cat "$ALLOW_CONFIG"; else echo '{}'; fi
 }
 
 valid_push_owner() {
   [[ "$1" =~ ^git@[A-Za-z0-9.-]+:[A-Za-z0-9_.~-]+(/[A-Za-z0-9_.-]+)*$ && "$1" != *..* ]]
 }
 
-save_push_owners() {
-  mkdir -p "$(dirname "$PUSH_OWNERS_CONFIG")"
-  printf '%s\n' "$1" > "$PUSH_OWNERS_CONFIG.tmp"
-  mv "$PUSH_OWNERS_CONFIG.tmp" "$PUSH_OWNERS_CONFIG"
-}
-
-cmd_push_owner() {
-  local sub="${1:-}" owner="${2:-}"
-  owner="${owner%/}"
-  case "$sub" in
-    add|remove)
-      if ! valid_push_owner "$owner"; then
-        echo "sandbox-proxy: push-owner $sub requires git@<host>:<owner> or git@<host>:<owner>/<repo>" >&2
-        exit 1
-      fi
-      ;;&
-    add)
-      save_push_owners "$(push_owners_config_json | jq --arg o "$owner" '(. + [$o]) | unique')"
-      echo "sandbox-proxy: sandboxes may push to $owner (new sandboxes; running ones need a restart)"
-      apply_egress_rules
-      ;;
-    remove)
-      save_push_owners "$(push_owners_config_json | jq --arg o "$owner" 'map(select(. != $o))')"
-      echo "sandbox-proxy: removed push owner $owner (running sandboxes keep it until restarted)"
-      apply_egress_rules
-      ;;
-    list) cmd_sandbox_push_owners ;;
-    *) usage; exit 1 ;;
-  esac
-}
-
-cmd_sandbox_push_owners() {
-  local owner
-  while IFS= read -r owner; do
-    if valid_push_owner "$owner"; then printf '%s\n' "$owner"; fi
-  done < <(push_owners_config_json | jq -r '.[]')
-}
-
-egress_allow_config_json() {
-  if [ -s "$EGRESS_ALLOW_CONFIG" ]; then cat "$EGRESS_ALLOW_CONFIG"; else echo '[]'; fi
-}
-
-valid_egress_host() {
+valid_host_pattern() {
   [[ "$1" =~ ^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] && [[ "$1" != \*.*([!.]) ]]
 }
 
-save_egress_allow() {
-  mkdir -p "$(dirname "$EGRESS_ALLOW_CONFIG")"
-  printf '%s\n' "$1" > "$EGRESS_ALLOW_CONFIG.tmp"
-  mv "$EGRESS_ALLOW_CONFIG.tmp" "$EGRESS_ALLOW_CONFIG"
+valid_allow_entry() {
+  case "$1" in
+    push) valid_push_owner "$2" ;;
+    web|ssh) valid_host_pattern "$2" ;;
+    *) return 1 ;;
+  esac
 }
 
-egress_allowed_hosts() {
-  local host
-  while IFS= read -r host; do
-    if valid_egress_host "$host"; then printf '%s\n' "$host"; fi
-  done < <(egress_allow_config_json | jq -r '.[]')
+allow_entries() {
+  local kind="$1" entry
+  while IFS= read -r entry; do
+    if valid_allow_entry "$kind" "$entry"; then printf '%s\n' "$entry"; fi
+  done < <(allow_config_json | jq -r --arg k "$kind" '.[$k] // [] | .[]')
+}
+
+save_allow() {
+  mkdir -p "$(dirname "$ALLOW_CONFIG")"
+  printf '%s\n' "$1" > "$ALLOW_CONFIG.tmp"
+  mv "$ALLOW_CONFIG.tmp" "$ALLOW_CONFIG"
 }
 
 apply_egress_rules() {
@@ -806,27 +771,43 @@ apply_egress_rules() {
   fi
 }
 
-cmd_egress_allow() {
-  local sub="${1:-}" host="${2:-}"
-  host="${host,,}"
+allow_granted() {
+  case "$1" in
+    web) echo "guarded sandboxes may send anything to $2 (ports 80 and 443)" ;;
+    ssh) echo "guarded sandboxes may open ssh to $2 (port 22)" ;;
+    push) echo "sandboxes may push to $2 (new sandboxes; running ones need a restart)" ;;
+  esac
+}
+
+cmd_allow() {
+  local kind="${1:-}" sub="${2:-}" entry="${3:-}"
+  case "$kind" in
+    web|ssh) entry="${entry,,}" ;;
+    push) entry="${entry%/}" ;;
+    *) usage; exit 1 ;;
+  esac
   case "$sub" in
     add|remove)
-      if ! valid_egress_host "$host"; then
-        echo "sandbox-proxy: egress-allow $sub requires a host name or *.<domain> (no scheme, port or path)" >&2
+      if ! valid_allow_entry "$kind" "$entry"; then
+        if [ "$kind" = push ]; then
+          echo "sandbox-proxy: allow push $sub requires git@<host>:<owner> or git@<host>:<owner>/<repo>" >&2
+        else
+          echo "sandbox-proxy: allow $kind $sub requires a host name or *.<domain> (no scheme, port or path)" >&2
+        fi
         exit 1
       fi
       ;;&
     add)
-      save_egress_allow "$(egress_allow_config_json | jq --arg h "$host" '(. + [$h]) | unique')"
-      echo "sandbox-proxy: guarded sandboxes may send anything to $host"
+      save_allow "$(allow_config_json | jq --arg k "$kind" --arg e "$entry" '.[$k] = ((.[$k] // []) + [$e] | unique)')"
+      echo "sandbox-proxy: $(allow_granted "$kind" "$entry")"
       apply_egress_rules
       ;;
     remove)
-      save_egress_allow "$(egress_allow_config_json | jq --arg h "$host" 'map(select(. != $h))')"
-      echo "sandbox-proxy: removed $host from the egress hosts"
+      save_allow "$(allow_config_json | jq --arg k "$kind" --arg e "$entry" '.[$k] = ((.[$k] // []) | map(select(. != $e)))')"
+      echo "sandbox-proxy: removed $entry from allow $kind (running sandboxes keep a push grant until restarted)"
       apply_egress_rules
       ;;
-    list) egress_allowed_hosts ;;
+    list) allow_entries "$kind" ;;
     *) usage; exit 1 ;;
   esac
 }
@@ -835,8 +816,8 @@ egress_guard_config_json() {
   jq -n --arg address "$1" --argjson logOnly "$2" \
     --arg registryProxy "$EGRESS_REGISTRY_PROXY_IP" --arg registryCache "$EGRESS_REGISTRY_CACHE_IP" --arg mcpProxy "$EGRESS_MCP_PROXY_IP" \
     --argjson builtIn "$EGRESS_BUILT_IN_HOSTS" --argjson forges "$EGRESS_FORGES" --argjson quiet "$EGRESS_QUIET_HOSTS" \
-    --argjson allowed "$(egress_allowed_hosts | jq -R . | jq -s .)" \
-    --argjson owners "$(cmd_sandbox_push_owners | jq -R . | jq -s .)" '
+    --argjson allowed "$(allow_entries web | jq -R . | jq -s .)" \
+    --argjson owners "$(allow_entries push | jq -R . | jq -s .)" '
     def https_host: {"ssh.bitbucket.org": "bitbucket.org", "ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}[.] // .;
     ($owners | map(capture("^git@(?<host>[^:]+):(?<path>.+)$") | .host |= (ascii_downcase | https_host))) as $grants
     | {address: $address, logOnly: $logOnly,
@@ -858,7 +839,7 @@ cmd_sandbox_egress_ca() {
   echo "$EGRESS_CA_DIR/ca.crt"
 }
 
-cmd_port_relay() {
+cmd_sandbox_port_relay() {
   local name="${1:-}" target="${2:-}" publish
   local publish_flags=() ports=()
   : "${EGRESS_GUARD:?sandbox-proxy: EGRESS_GUARD is unset (run the sandbox-proxy package, not the script)}"
@@ -869,7 +850,7 @@ cmd_port_relay() {
   shift 2
   for publish in "$@"; do
     if [[ ! "$publish" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]+)$ ]]; then
-      echo "sandbox-proxy: port-relay publishes <IPv4>:<port>, not '$publish'" >&2
+      echo "sandbox-proxy: sandbox-port-relay publishes <IPv4>:<port>, not '$publish'" >&2
       exit 1
     fi
     publish_flags+=(-p "${BASH_REMATCH[1]}:${BASH_REMATCH[3]}:${BASH_REMATCH[3]}")
@@ -927,10 +908,10 @@ start_egress() {
   run_egress_guard egress-guard "$EGRESS_GUARD_IP" "$enforcing" "$fp"
   run_egress_guard egress-guard-log "$EGRESS_LOG_GUARD_IP" "$logging" "$fp"
 
-  echo "sandbox-proxy: egress guards started ($(jq -r '.fullAccess | length' <<< "$enforcing") full-access hosts, $(jq -r '.pathAccess | length' <<< "$enforcing") push-owner paths)"
+  echo "sandbox-proxy: egress guards started ($(jq -r '.fullAccess | length' <<< "$enforcing") full-access hosts, $(jq -r '.pathAccess | length' <<< "$enforcing") push paths)"
 }
 
-cmd_mcp_configured() {
+cmd_sandbox_mcp_configured() {
   [ "$(mcp_config_json | jq 'length')" -gt 0 ]
 }
 
@@ -1022,7 +1003,7 @@ case "${1:-}" in
   stop) cmd_stop ;;
   prune) shift; cmd_prune "$@" ;;
   status) cmd_status ;;
-  configured) cmd_configured ;;
+  sandbox-configured) cmd_sandbox_configured ;;
   sandbox-npmrc) cmd_sandbox_npmrc ;;
   sandbox-goproxy) cmd_sandbox_goproxy ;;
   sandbox-docker-prefix) cmd_sandbox_docker_prefix ;;
@@ -1030,17 +1011,15 @@ case "${1:-}" in
   sandbox-maven-repo-url) cmd_sandbox_maven_repo_url ;;
   sandbox-gradle-init) cmd_sandbox_gradle_init ;;
   sandbox-extra-host) shift; cmd_sandbox_extra_host "$@" ;;
-  mcp) shift; cmd_mcp "$@" ;;
-  mcp-configured) cmd_mcp_configured ;;
+  mcp-server) shift; cmd_mcp "$@" ;;
+  sandbox-mcp-configured) cmd_sandbox_mcp_configured ;;
   sandbox-mcp-config) cmd_sandbox_mcp_config ;;
   host-mcp-config) cmd_host_mcp_config ;;
-  ssh-login) shift; cmd_ssh_login "$@" ;;
-  sandbox-ssh-login-keys) shift; cmd_sandbox_ssh_login_keys "$@" ;;
-  push-owner) shift; cmd_push_owner "$@" ;;
-  sandbox-push-owners) cmd_sandbox_push_owners ;;
-  egress-allow) shift; cmd_egress_allow "$@" ;;
+  login-key) shift; cmd_login_key "$@" ;;
+  sandbox-login-keys) shift; cmd_sandbox_login_keys "$@" ;;
+  allow) shift; cmd_allow "$@" ;;
   sandbox-egress-guard) shift; cmd_sandbox_egress_guard "$@" ;;
   sandbox-egress-ca) cmd_sandbox_egress_ca ;;
-  port-relay) shift; cmd_port_relay "$@" ;;
+  sandbox-port-relay) shift; cmd_sandbox_port_relay "$@" ;;
   *) usage; exit 1 ;;
 esac

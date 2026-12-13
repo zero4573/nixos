@@ -62,19 +62,19 @@ echo 'exit 0' | stub xdg-dbus-proxy
 stub sandbox-proxy <<'STUB'
 [[ -n "${STUB_PROXY:-}" ]] || exit 1
 case "$1" in
-  configured) exit 0 ;;
+  sandbox-configured) exit 0 ;;
   start) echo "start ${2:-}" >> "$STUB_OUT/proxy.calls" ;;
   sandbox-egress-guard) if [[ "${2:-}" == log ]]; then echo 172.30.97.5; else echo 172.30.97.2; fi ;;
   sandbox-egress-ca) echo "GUARD CA" > "$STUB_OUT/guard-ca.crt"; echo "$STUB_OUT/guard-ca.crt" ;;
   sandbox-extra-host) if [[ "${2:-}" == --egress ]]; then echo artifactory.example.com:172.30.97.3; else echo artifactory.example.com:172.30.99.2; fi ;;
-  port-relay) shift; printf '%s\n' "$@" > "$STUB_OUT/relay.args" ;;
-  mcp-configured) [[ -n "${STUB_MCP:-}" ]] ;;
+  sandbox-port-relay) shift; printf '%s\n' "$@" > "$STUB_OUT/relay.args" ;;
+  sandbox-mcp-configured) [[ -n "${STUB_MCP:-}" ]] ;;
   sandbox-mcp-config) echo '{"mcpServers":{"atlassian":{"type":"http","url":"http://mcp-proxy:8080/atlassian"}}}' ;;
   sandbox-maven-settings) echo '<settings/>' ;;
   sandbox-maven-repo-url) echo 'http://registry-proxy:7080/artifactory/java-virtual' ;;
   sandbox-gradle-init) echo 'allprojects {}' ;;
-  sandbox-push-owners) printf '%s\n' ${STUB_PUSH_OWNERS:-} ;;
-  sandbox-ssh-login-keys)
+  allow) [[ "${2:-} ${3:-}" == "push list" ]] && printf '%s\n' ${STUB_PUSH_OWNERS:-} ;;
+  sandbox-login-keys)
     [[ -n "${STUB_LOGIN_KEY:-}" ]] || exit 0
     echo "$STUB_LOGIN_KEY" > "$2/dev.pub"
     echo "$2/dev.pub"
@@ -475,7 +475,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   if [[ -e "$root/out-loginonly/notify.args" ]]; then fail "remotes: notified with no repository"; else ok "remotes: no notification without a foreign remote"; fi
   kill "$agent_pid" 2>/dev/null || true
   login_key="$(grep -A1 -x -- '--login-key' "$root/out-loginonly/broker.args" | tail -n1)"
-  if [[ "$login_key" == */ssh-login-keys/dev.pub ]] && ! grep -qx -- '--signing-key' "$root/out-loginonly/broker.args"; then
+  if [[ "$login_key" == */login-keys/dev.pub ]] && ! grep -qx -- '--signing-key' "$root/out-loginonly/broker.args"; then
     ok "broker: sandbox-proxy's login keys passed as --login-key"
   else
     fail "broker: login args: $(tr '\n' ' ' < "$root/out-loginonly/broker.args")"

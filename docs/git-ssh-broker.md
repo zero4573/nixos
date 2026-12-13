@@ -10,7 +10,7 @@ on the Go standard library only, so every line between a sandbox and the
 
 Options (`programs.gitSshBroker.*`): `signingKeys`, `rewritableBranches`
 (default `feature/*`) and `identityEmails` (default the `hostConfig.git`
-emails). Login keys aren't Nix config: `sandbox-proxy ssh-login` keeps them
+emails). Login keys aren't Nix config: `sandbox-proxy login-key` keeps them
 (see Login keys).
 
 ## Git socket
@@ -48,10 +48,10 @@ push is refused. Fetches are not limited by owner. The refusal names the
 allowed owners and happens before ssh starts.
 
 Push owners aren't Nix config and no address is in this repo: they live in
-`~/.config/sandbox-proxy/push-owners.json` on the host, which no sandbox can
-read or write, managed with `sandbox-proxy push-owner add
+`~/.config/sandbox-proxy/allow.json`, key `push` on the host, which no sandbox can
+read or write, managed with `sandbox-proxy allow push add
 git@<host>:<owner>`, `remove` and `list`. Each launch reads them with
-`sandbox-proxy sandbox-push-owners`; a running sandbox keeps its list until
+`sandbox-proxy allow push list`; a running sandbox keeps its list until
 restarted.
 
 ### Remote guard (Claude)
@@ -98,7 +98,7 @@ line is a launch warning, and together they are one critical desktop
 notification that does not expire (`notify-send -u critical -t 0`). The launch
 goes on: it is detection of a remote planted earlier (or by Kiro, which has no
 hook), not a block. Remove the remote, or allow its owner with
-`sandbox-proxy push-owner add`.
+`sandbox-proxy allow push add`.
 
 ## Residual risk
 

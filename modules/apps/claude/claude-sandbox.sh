@@ -78,7 +78,7 @@ Sandbox settings (environment; the same SANDBOX_* for claude-sandbox):
                             on this machine, tix ws run / tix ws browse)
   SANDBOX_EGRESS=enforce    the session reaches the internet only through
                             sandbox-proxy's egress-guard: reads anywhere,
-                            writes only to `sandbox-proxy egress-allow`
+                            writes only to `sandbox-proxy allow web`
                             hosts and the push owners (log: refuse nothing,
                             record what would be; off: no guard; default
                             programs.claudeSandbox.egress)
@@ -147,7 +147,7 @@ What the session can see and change follows Claude's own settings:
     drops is yours (programs.gitSshBroker.rewritableBranches and
     identityEmails: rebasing your own branch and pushing it again); commits are signed through its git-signatures-only agent
     with the configured signing keys (unsigned without a host agent)
-  * SSH logins with the `sandbox-proxy ssh-login` keys through the same
+  * SSH logins with the `sandbox-proxy login-key` keys through the same
     agent (sandbox ssh, your known_hosts read-only); any host that takes
     those keys, so list only dev-environment keys
   * a main clone's .git given read-write keeps its config and hooks
@@ -168,7 +168,7 @@ Sandbox settings (environment; the same SANDBOX_* for kiro-sandbox):
                             on this machine, tix ws run / tix ws browse)
   SANDBOX_EGRESS=enforce    the session reaches the internet only through
                             sandbox-proxy's egress-guard: reads anywhere,
-                            writes only to `sandbox-proxy egress-allow`
+                            writes only to `sandbox-proxy allow web`
                             hosts and the push owners (log: refuse nothing,
                             record what would be; off: no guard; default
                             programs.claudeSandbox.egress)
@@ -322,8 +322,8 @@ tmp_dir="$(mktemp -d)"
 proxy_registry=0
 proxy_mcp=0
 if command -v sandbox-proxy >/dev/null 2>&1; then
-  sandbox-proxy configured && proxy_registry=1
-  sandbox-proxy mcp-configured && proxy_mcp=1
+  sandbox-proxy sandbox-configured && proxy_registry=1
+  sandbox-proxy sandbox-mcp-configured && proxy_mcp=1
   if [[ "$proxy_registry" == 1 || "$proxy_mcp" == 1 ]]; then
     log "starting sandbox-proxy (registry=$proxy_registry mcp=$proxy_mcp; reuses running containers, may wait for 1Password or another launch's start)"
     sandbox-proxy start
@@ -439,14 +439,14 @@ git_env_flags=()
 git_signing=0
 push_owners=()
 if command -v sandbox-proxy >/dev/null 2>&1; then
-  mapfile -t push_owners < <(sandbox-proxy sandbox-push-owners 2>/dev/null || true)
+  mapfile -t push_owners < <(sandbox-proxy allow push list 2>/dev/null || true)
 fi
 printf '%s\n' "${push_owners[@]}" > "$tmp_dir/push-owners"
 if [[ -n "${GIT_SSH_BROKER:-}" ]]; then
   git_broker_dir="$(mktemp -d)"
   broker_args=(serve --git-socket "$git_broker_dir/git.sock")
   for o in "${push_owners[@]}"; do broker_args+=(--push-owner "$o"); done
-  [[ ${#push_owners[@]} -gt 0 ]] || warn "no push owners: sessions cannot push (sandbox-proxy push-owner add git@<host>:<owner>)"
+  [[ ${#push_owners[@]} -gt 0 ]] || warn "no push owners: sessions cannot push (sandbox-proxy allow push add git@<host>:<owner>)"
   [[ -n "${GIT_SSH_BROKER_SSH:-}" ]] && broker_args+=(--ssh "$GIT_SSH_BROKER_SSH")
   IFS=':' read -ra rewritable_branches <<< "${GIT_SSH_BROKER_REWRITABLE_BRANCHES:-}"
   for b in "${rewritable_branches[@]}"; do [[ -n "$b" ]] && broker_args+=(--rewritable-branch "$b"); done
@@ -467,8 +467,8 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]]; then
   if [[ -n "${SANDBOX_LOGIN_KEYS:-}" ]]; then
     mapfile -t login_keys < <(existing_key_files "$SANDBOX_LOGIN_KEYS")
   elif command -v sandbox-proxy >/dev/null 2>&1; then
-    mkdir -p "$tmp_dir/ssh-login-keys"
-    mapfile -t login_keys < <(sandbox-proxy sandbox-ssh-login-keys "$tmp_dir/ssh-login-keys" 2>/dev/null || true)
+    mkdir -p "$tmp_dir/login-keys"
+    mapfile -t login_keys < <(sandbox-proxy sandbox-login-keys "$tmp_dir/login-keys" 2>/dev/null || true)
   else
     login_keys=()
   fi
@@ -588,7 +588,7 @@ log "pod $pod_name"
 if [[ "$egress_mode" != off && ${#port_publishes[@]} -gt 0 ]]; then
   podman pod start "$pod_name" >/dev/null
   pod_ip="$(podman inspect -f '{{with index .NetworkSettings.Networks "sandbox-egress"}}{{.IPAddress}}{{end}}' "$pod_name-infra")"
-  sandbox-proxy port-relay "$pod_name-ports" "$pod_ip" "${port_publishes[@]}"
+  sandbox-proxy sandbox-port-relay "$pod_name-ports" "$pod_ip" "${port_publishes[@]}"
   log "ports ${port_publishes[*]} published by $pod_name-ports"
 fi
 
@@ -795,13 +795,13 @@ if [[ -n "${GIT_SSH_BROKER:-}" && ${#push_owners[@]} -gt 0 && $(( ${#git_dirs[@]
   if [[ -n "$foreign_remotes" ]]; then
     foreign_summary=""
     while IFS=$'\t' read -r repo remote url; do
-      warn "git remote outside the push owners: $repo: $remote -> $url (remove it, or sandbox-proxy push-owner add its owner)"
+      warn "git remote outside the push owners: $repo: $remote -> $url (remove it, or sandbox-proxy allow push add its owner)"
       foreign_summary+="$repo: $remote -> $url"$'\n'
     done <<< "$foreign_remotes"
     if command -v notify-send >/dev/null 2>&1; then
       notify-send -u critical -t 0 -a "${SANDBOX_AS:-claude-sandbox}" \
         "Git remote outside the push owners" \
-        "${foreign_summary}Remove it (git remote remove) if you did not add it, or allow its owner: sandbox-proxy push-owner add git@<host>:<owner>" \
+        "${foreign_summary}Remove it (git remote remove) if you did not add it, or allow its owner: sandbox-proxy allow push add git@<host>:<owner>" \
         >/dev/null 2>&1 || true
     fi
   fi

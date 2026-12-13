@@ -73,7 +73,7 @@
           "uploadAttachmentToJiraIssue"
         ];
       };
-      description = "Per MCP server name (`sandbox-proxy mcp add <name>`): a call to one of gatedTools runs only when the operation in its arguments.name is in allowOps. A server with no entry isn't checked.";
+      description = "Per MCP server name (`sandbox-proxy mcp-server add <name>`): a call to one of gatedTools runs only when the operation in its arguments.name is in allowOps. A server with no entry isn't checked.";
     };
 
     config.home.packages = [ sandboxProxy ];

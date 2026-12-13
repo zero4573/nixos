@@ -350,7 +350,7 @@ func TestPushOutsideTheOwnersIsRefused(t *testing.T) {
 	commit(t, f.work, "b")
 	before := git(t, other, "rev-parse", "main")
 	out, err := gitErr(f.work, "push", "git@github.com:other/app.git", "main")
-	if err == nil || !strings.Contains(out, "pushes to git@github.com:other/app.git are not allowed (allowed: git@github.com:acme). Only the user can allow another place: they run `sandbox-proxy push-owner add git@<host>:<owner>` on the host") {
+	if err == nil || !strings.Contains(out, "pushes to git@github.com:other/app.git are not allowed (allowed: git@github.com:acme). Only the user can allow another place: they run `sandbox-proxy allow push add git@<host>:<owner>` on the host") {
 		t.Fatalf("want the push refused, got err=%v:\n%s", err, out)
 	}
 	if after := git(t, other, "rev-parse", "main"); after != before {

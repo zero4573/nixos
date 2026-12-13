@@ -107,7 +107,7 @@ func (p pushPolicy) describe() string {
 }
 
 func (p pushPolicy) refusal(what string) error {
-	return fmt.Errorf("%s (allowed: %s). Only the user can allow another place: they run `sandbox-proxy push-owner add git@<host>:<owner>` on the host, outside the sandbox, and restart this session. Ask them; do not work around it", what, p.describe())
+	return fmt.Errorf("%s (allowed: %s). Only the user can allow another place: they run `sandbox-proxy allow push add git@<host>:<owner>` on the host, outside the sandbox, and restart this session. Ask them; do not work around it", what, p.describe())
 }
 
 func pushes(verb string) bool {

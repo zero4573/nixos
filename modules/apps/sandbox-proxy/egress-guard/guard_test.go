@@ -199,7 +199,7 @@ func TestAReadIsForwardedAndAWriteIsRefused(t *testing.T) {
 		if status != http.StatusForbidden {
 			t.Errorf("%s through the guard: %d, want 403", method, status)
 		}
-		if !strings.Contains(body, "sandbox-proxy egress-allow add example.com") {
+		if !strings.Contains(body, "sandbox-proxy allow web add example.com") {
 			t.Errorf("%s refusal does not say how it is allowed: %q", method, body)
 		}
 	}
