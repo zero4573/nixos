@@ -47,6 +47,10 @@ _: {
           "battery" "brightness" "network" "bluetooth" "volume"
           "clock" "notifications" "control-center"
         ];
+        monitor.external = {
+          match = "DP-2";
+          enabled = false;
+        };
       };
 
       widget = {

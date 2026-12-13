@@ -41,7 +41,14 @@ let
 
     xwayland-satellite.path = lib.getExe pkgs.xwayland-satellite;
 
-    outputs."eDP-1".scale = 1.0;
+    outputs."eDP-1" = {
+      scale = 1.0;
+      position = _: { props = { x = 0; y = 0; }; };
+    };
+    outputs."DP-2" = {
+      scale = 1.0;
+      position = _: { props = { x = 2880; y = 0; }; };
+    };
     hotkey-overlay.skip-at-startup = _: { };
     input.keyboard.xkb.layout = "us";
 
