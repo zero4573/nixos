@@ -208,6 +208,7 @@
       export CACERT_BUNDLE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
       export HERDR_BIN=${lib.getExe pkgs.herdr}
       export MCP_RELAY=${lib.getExe config.programs.mcpRelay.package}
+      export EGRESS_GUARD=${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.egress-guard}
     '';
 
     rb = config.programs.reviewBroker;

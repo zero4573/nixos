@@ -63,9 +63,10 @@ The 403 body says the same, for a tool that prints it.
 
 Known gaps of a guarded session:
 
-- Only ports 80 and 443 lead anywhere. A connection to another port (a
-  database on 5432) reaches the guard's address
-  and is refused; an address typed instead of a name has no route at all.
+- Only ports 80 and 443 lead anywhere, plus `ssh` to the hosts of
+  `sandbox-proxy allow ssh` (below). A connection to another port (a database
+  on 5432) reaches the guard's address and is refused; an address typed
+  instead of a name has no route at all.
 - Java and Chromium (Playwright) reach the guard, but trust only their own
   stores: a host the guard decrypts fails their certificate check (the Gradle
   plugin portal, a wrapper download from services.gradle.org), while
@@ -132,6 +133,15 @@ flight fails and is retried), and an unchanged list restarts nothing:
 - `gitFetchHosts`: github.com, gitlab.com, bitbucket.org and the push owners'
   hosts.
 - `quietHosts`: the hosts whose refusals are not reported to the session.
+- `sshAccess`: the hosts a guarded sandbox may open ssh to, `sandbox-proxy
+  allow ssh add|remove|list <host|*.domain>` (key `ssh`). The sandbox's
+  `/etc/ssh/ssh_config` (written when login keys exist) sets `ProxyCommand
+  egress-guard connect %h %p`, which asks the guard's `:80` listener for
+  `CONNECT <host>:22`; the guard resolves the name itself and relays the bytes
+  unread. Only port 22 of a host name is relayed; a refusal is journaled with
+  method `SSH` and reported to the session like a web one. An ssh host gets no
+  web access, and an ssh client that ignores the system config (or `-F`)
+  goes nowhere.
 
 Artifactory and the MCP upstreams need no entry: a sandbox reaches them
 through registry-proxy and mcp-proxy, which hold their credentials. The

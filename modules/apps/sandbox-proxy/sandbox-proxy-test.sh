@@ -119,6 +119,14 @@ proxy allow web add api.example.org > /dev/null
 proxy allow web remove api.example.org > /dev/null
 [ "$(proxy allow web list)" = '*.timeplay.me' ] || fail "egress hosts after remove: $(proxy allow web list)"
 
+for bad in "" '*' 'carnival-prod' '10.20.51.13' 'timeplay@carnival-prod.timeplay.me' 'carnival-prod.timeplay.me:22'; do
+  if proxy allow ssh add "$bad" > /dev/null; then fail "allow ssh add accepted '$bad'"; fi
+done
+proxy allow ssh add Carnival-Prod.TimePlay.me > /dev/null
+proxy allow ssh add '*.dev.example.org' > /dev/null
+[ "$(proxy allow ssh list)" = $'*.dev.example.org\ncarnival-prod.timeplay.me' ] || fail "ssh hosts after add: $(proxy allow ssh list)"
+[ "$(proxy allow web list)" = '*.timeplay.me' ] || fail "allow ssh add changed the web hosts: $(proxy allow web list)"
+
 set_allowed push '["git@github.com:Zero4573","git@ssh.bitbucket.org:streamsix","git@git.example.net:team/repo"]'
 start_egress() {
   PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp" \
@@ -139,6 +147,8 @@ guard_config="$tmp/run/sandbox-proxy/egress-guard.json"
 [ "$(jq -c '.pathAccess' "$guard_config")" = '["github.com/Zero4573","bitbucket.org/streamsix","git.example.net/team/repo"]' ] || fail "pathAccess: $(jq -c '.pathAccess' "$guard_config")"
 [ "$(jq -c '.gitFetchHosts' "$guard_config")" = '["bitbucket.org","git.example.net","github.com","gitlab.com"]' ] || fail "gitFetchHosts: $(jq -c '.gitFetchHosts' "$guard_config")"
 jq -e '.fullAccess | index("*.timeplay.me") and index("api.anthropic.com")' "$guard_config" > /dev/null || fail "fullAccess: $(jq -c '.fullAccess' "$guard_config")"
+[ "$(jq -c '.sshAccess' "$guard_config")" = '["*.dev.example.org","carnival-prod.timeplay.me"]' ] || fail "sshAccess: $(jq -c '.sshAccess' "$guard_config")"
+if jq -e '.fullAccess | index("carnival-prod.timeplay.me")' "$guard_config" > /dev/null; then fail "an ssh host got full web access"; fi
 jq -e '.quietHosts | index("http-intake.logs.us5.datadoghq.com") and index("mcp-proxy.anthropic.com")' "$guard_config" > /dev/null || fail "quietHosts: $(jq -c '.quietHosts' "$guard_config")"
 [ "$(jq -c '[.address, .logOnly]' "$guard_config")" = '["172.30.97.2",false]' ] || fail "the enforcing guard: $(jq -c . "$guard_config")"
 [ "$(jq -c '.localNames' "$guard_config")" = '{"registry-proxy":"172.30.97.3","registry-cache":"172.30.97.6","mcp-proxy":"172.30.97.4"}' ] || fail "localNames: $(jq -c '.localNames' "$guard_config")"

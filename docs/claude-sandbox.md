@@ -236,7 +236,9 @@ sockets mounted in. Neither a host SSH key nor the host agent is ever reachable.
   mounted read-only for verifying signatures. It also signs anything, SSH
   logins included, with the `sandbox-proxy login-key` keys (or `SANDBOX_LOGIN_KEYS`),
   so the sandbox's `ssh` reaches dev hosts without a password; then
-  `~/.ssh/known_hosts` is mounted read-only too. Login keys alone start the
+  `~/.ssh/known_hosts` is mounted read-only too. In a guarded session that
+  `ssh` goes through the egress guard, to the hosts of `sandbox-proxy allow
+  ssh` only. Login keys alone start the
   agent but leave commit signing off.
 - Commits get their author from the host's global git config (a `/nix/store`
   file with per-remote identity includes) and are signed through the broker's

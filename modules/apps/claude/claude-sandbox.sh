@@ -506,6 +506,7 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]]; then
       if [[ ${#login_keys[@]} -gt 0 ]]; then
         [[ -f "$HOME/.ssh/known_hosts" ]] && git_mounts+=(-v "$HOME/.ssh/known_hosts:$HOME/.ssh/known_hosts:ro")
         printf 'Host *\n  UserKnownHostsFile %s\n  User %s\n' "$HOME/.ssh/known_hosts" "$(id -un)" > "$tmp_dir/ssh_config"
+        [[ "$egress_mode" == off ]] || printf '  ProxyCommand %s connect %%h %%p\n' "$EGRESS_GUARD" >> "$tmp_dir/ssh_config"
         git_mounts+=(-v "$tmp_dir/ssh_config:/etc/ssh/ssh_config:ro")
       fi
     fi

@@ -817,7 +817,8 @@ egress_guard_config_json() {
     --arg registryProxy "$EGRESS_REGISTRY_PROXY_IP" --arg registryCache "$EGRESS_REGISTRY_CACHE_IP" --arg mcpProxy "$EGRESS_MCP_PROXY_IP" \
     --argjson builtIn "$EGRESS_BUILT_IN_HOSTS" --argjson forges "$EGRESS_FORGES" --argjson quiet "$EGRESS_QUIET_HOSTS" \
     --argjson allowed "$(allow_entries web | jq -R . | jq -s .)" \
-    --argjson owners "$(allow_entries push | jq -R . | jq -s .)" '
+    --argjson owners "$(allow_entries push | jq -R . | jq -s .)" \
+    --argjson ssh "$(allow_entries ssh | jq -R . | jq -s .)" '
     def https_host: {"ssh.bitbucket.org": "bitbucket.org", "ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}[.] // .;
     ($owners | map(capture("^git@(?<host>[^:]+):(?<path>.+)$") | .host |= (ascii_downcase | https_host))) as $grants
     | {address: $address, logOnly: $logOnly,
@@ -826,7 +827,8 @@ egress_guard_config_json() {
        fullAccess: ($builtIn + $allowed | unique),
        pathAccess: ($grants | map(.host + "/" + .path)),
        gitFetchHosts: ($forges + ($grants | map(.host)) | unique),
-       quietHosts: $quiet}'
+       quietHosts: $quiet,
+       sshAccess: $ssh}'
 }
 
 ensure_egress_ca() {
@@ -908,7 +910,7 @@ start_egress() {
   run_egress_guard egress-guard "$EGRESS_GUARD_IP" "$enforcing" "$fp"
   run_egress_guard egress-guard-log "$EGRESS_LOG_GUARD_IP" "$logging" "$fp"
 
-  echo "sandbox-proxy: egress guards started ($(jq -r '.fullAccess | length' <<< "$enforcing") full-access hosts, $(jq -r '.pathAccess | length' <<< "$enforcing") push paths)"
+  echo "sandbox-proxy: egress guards started ($(jq -r '.fullAccess | length' <<< "$enforcing") full-access hosts, $(jq -r '.pathAccess | length' <<< "$enforcing") push paths, $(jq -r '.sshAccess | length' <<< "$enforcing") ssh hosts)"
 }
 
 cmd_sandbox_mcp_configured() {

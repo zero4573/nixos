@@ -23,6 +23,7 @@ type config struct {
 	PathAccess     []string          `json:"pathAccess"`
 	GitFetchHosts  []string          `json:"gitFetchHosts"`
 	QuietHosts     []string          `json:"quietHosts"`
+	SSHAccess      []string          `json:"sshAccess"`
 	MaxURLBytes    int               `json:"maxUrlBytes"`
 	MaxHeaderBytes int               `json:"maxHeaderBytes"`
 }
@@ -98,6 +99,7 @@ type policy struct {
 	pathAccess     []pathGrant
 	gitFetchHosts  []hostPattern
 	quietHosts     []hostPattern
+	sshAccess      []hostPattern
 	maxURLBytes    int
 	maxHeaderBytes int
 }
@@ -130,6 +132,13 @@ func newPolicy(cfg config) (*policy, error) {
 			return nil, fmt.Errorf("quietHosts: %w", err)
 		}
 		p.quietHosts = append(p.quietHosts, pattern)
+	}
+	for _, entry := range cfg.SSHAccess {
+		pattern, err := parseHostPattern(entry)
+		if err != nil {
+			return nil, fmt.Errorf("sshAccess: %w", err)
+		}
+		p.sshAccess = append(p.sshAccess, pattern)
 	}
 	for _, entry := range cfg.PathAccess {
 		grant, err := parsePathGrant(entry)

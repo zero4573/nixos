@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -52,6 +51,8 @@ func (g *guard) serve(l listeners) error {
 func (g *guard) servePlain(w http.ResponseWriter, r *http.Request) {
 	host := strings.ToLower(hostOnly(r.Host))
 	switch {
+	case r.Method == http.MethodConnect:
+		g.serveSSH(w, r)
 	case host == "":
 		http.Error(w, "egress-guard: the request names no host", http.StatusBadRequest)
 	case host != g.address:
@@ -129,12 +130,22 @@ func (g *guard) splice(client net.Conn, host string) {
 		return
 	}
 	g.journal.record(entry{Action: "tunnel", Rule: "full-access", Host: host})
-	var once sync.Once
-	closeBoth := func() { client.Close(); upstream.Close() }
+	relay(client, upstream)
+}
+
+func relay(client, upstream net.Conn) {
+	sent := make(chan struct{})
 	go func() {
 		io.Copy(upstream, client)
-		once.Do(closeBoth)
+		if half, ok := upstream.(interface{ CloseWrite() error }); ok {
+			half.CloseWrite()
+		} else {
+			upstream.Close()
+		}
+		close(sent)
 	}()
 	io.Copy(client, upstream)
-	once.Do(closeBoth)
+	client.Close()
+	upstream.Close()
+	<-sent
 }

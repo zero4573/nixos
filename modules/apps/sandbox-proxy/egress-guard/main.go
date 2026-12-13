@@ -18,13 +18,19 @@ func main() {
 	if len(os.Args) >= 4 && os.Args[1] == "relay" {
 		log.Fatal(runRelays(os.Args[2], os.Args[3:]))
 	}
+	if len(os.Args) == 4 && os.Args[1] == "connect" {
+		if err := connectThrough(os.Getenv("SANDBOX_EGRESS_GUARD"), os.Args[2], os.Args[3], os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "claude-hook" {
 		if err := runClaudeHook(os.Stdin, os.Stdout, os.Getenv, directClient()); err != nil {
 			log.Print(err)
 		}
 		return
 	}
-	configPath := flag.String("config", "/etc/egress-guard.json", "the guard's config (address, logOnly, localNames, dnsListen, httpListen, tlsListen, caCert, caKey, fullAccess, pathAccess, gitFetchHosts, quietHosts)")
+	configPath := flag.String("config", "/etc/egress-guard.json", "the guard's config (address, logOnly, localNames, dnsListen, httpListen, tlsListen, caCert, caKey, fullAccess, pathAccess, gitFetchHosts, quietHosts, sshAccess)")
 	flag.Parse()
 
 	cfg, err := loadConfig(*configPath)

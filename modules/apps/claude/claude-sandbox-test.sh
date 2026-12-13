@@ -459,11 +459,20 @@ if [[ -n "${GIT_SSH_BROKER:-}" ]] && command -v ssh-agent >/dev/null && command 
   mkdir -p "$home/.ssh"
   ssh-keygen -q -t ed25519 -N '' -f "$home/.ssh/dev" >/dev/null
   touch "$home/.ssh/known_hosts"
+  echo "HOST ROOTS" > "$home/roots.crt"
   ssh-agent -D -a "$root/agent3.sock" >/dev/null 2>&1 &
   agent_pid=$!
   for _ in $(seq 1 50); do [[ -S "$root/agent3.sock" ]] && break; sleep 0.1; done
   git_ssh_broker="$root/broker-wrapper" SSH_AUTH_SOCK="$root/agent3.sock" STUB_PROXY=1 STUB_LOGIN_KEY="$(cat "$home/.ssh/dev.pub")" \
     STUB_PUSH_OWNERS="git@github.com:acme git@ssh.bitbucket.org:team" run_case loginonly
+  git_ssh_broker="$root/broker-wrapper" SSH_AUTH_SOCK="$root/agent3.sock" STUB_PROXY=1 STUB_LOGIN_KEY="$(cat "$home/.ssh/dev.pub")" \
+    STUB_PUSH_OWNERS="git@github.com:acme" SANDBOX_EGRESS=enforce EGRESS_GUARD=/guard/bin/egress-guard cacert_bundle="$home/roots.crt" run_case loginguarded
+  if grep -qxF "  ProxyCommand /guard/bin/egress-guard connect %h %p" "$root/out-loginguarded/ssh_config.copy" 2>/dev/null; then
+    ok "broker: a guarded sandbox's ssh goes through the guard"
+  else
+    fail "broker: no ProxyCommand through the guard: $(cat "$root/out-loginguarded/ssh_config.copy" 2>&1)"
+  fi
+  if grep -q ProxyCommand "$root/out-loginonly/ssh_config.copy"; then fail "broker: an unguarded sandbox's ssh goes through a guard"; else ok "broker: an unguarded sandbox's ssh connects directly"; fi
   if tr '\n' ' ' < "$root/out-loginonly/broker.args" | grep -qF -- '--push-owner git@github.com:acme --push-owner git@ssh.bitbucket.org:team '; then
     ok "broker: sandbox-proxy's push owners passed as --push-owner"
   else
