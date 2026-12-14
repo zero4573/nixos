@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -31,11 +35,29 @@ func listen(cfg config) (listeners, error) {
 	if l.dnsStreams, err = net.Listen("tcp", cfg.DNSListen); err != nil {
 		return l, err
 	}
-	if l.plain, err = net.Listen("tcp", cfg.HTTPListen); err != nil {
+	streams := net.ListenConfig{}
+	if cfg.AnyAddress {
+		streams.Control = acceptAnyAddress
+	}
+	if l.plain, err = streams.Listen(context.Background(), "tcp", cfg.HTTPListen); err != nil {
 		return l, err
 	}
-	l.secure, err = net.Listen("tcp", cfg.TLSListen)
+	l.secure, err = streams.Listen(context.Background(), "tcp", cfg.TLSListen)
 	return l, err
+}
+
+func acceptAnyAddress(_, _ string, raw syscall.RawConn) error {
+	var setErr error
+	err := raw.Control(func(fd uintptr) {
+		setErr = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_TRANSPARENT, 1)
+	})
+	if err != nil {
+		return err
+	}
+	if setErr != nil {
+		return fmt.Errorf("answering for every address (IP_TRANSPARENT, needs NET_ADMIN): %w", setErr)
+	}
+	return nil
 }
 
 func (g *guard) serve(l listeners) error {
@@ -91,9 +113,6 @@ func readServerName(client net.Conn) (string, []byte, error) {
 	if !errors.Is(err, errHelloRead) {
 		return "", nil, err
 	}
-	if name == "" {
-		return "", nil, errors.New("the client hello names no server")
-	}
 	return name, hello.Bytes(), nil
 }
 
@@ -109,27 +128,38 @@ func (g *guard) serveTLS(listener net.Listener) error {
 
 func (g *guard) steerTLS(client net.Conn) {
 	host, hello, err := readServerName(client)
+	if err == nil && host == "" {
+		host, err = g.addressAsked(client)
+	}
 	if err != nil {
 		g.journal.record(entry{Action: "error", Rule: "server-name", Reason: err.Error()})
 		client.Close()
 		return
 	}
 	replayed := replayConn{Conn: client, reader: io.MultiReader(bytes.NewReader(hello), client)}
-	if g.policy.hasFullAccess(host) {
-		g.splice(replayed, host)
+	if granted, ok := g.policy.fullAccessTo(host); ok {
+		g.splice(replayed, host, granted)
 		return
 	}
 	g.intercept(replayed, host)
 }
 
-func (g *guard) splice(client net.Conn, host string) {
-	upstream, err := g.dial("tcp", net.JoinHostPort(host, "443"))
+func (g *guard) addressAsked(client net.Conn) (string, error) {
+	asked := hostOnly(client.LocalAddr().String())
+	if asked == g.address {
+		return "", errors.New("the client hello names no server")
+	}
+	return asked, nil
+}
+
+func (g *guard) splice(client net.Conn, host string, granted verdict) {
+	upstream, err := g.dial("tcp", net.JoinHostPort(cmp.Or(granted.address, host), "443"))
 	if err != nil {
-		g.journal.record(entry{Action: "error", Rule: "full-access", Host: host, Reason: err.Error()})
+		g.journal.record(entry{Action: "error", Rule: granted.rule, Host: host, Reason: err.Error()})
 		client.Close()
 		return
 	}
-	g.journal.record(entry{Action: "tunnel", Rule: "full-access", Host: host})
+	g.journal.record(entry{Action: "tunnel", Rule: granted.rule, Host: host})
 	relay(client, upstream)
 }
 

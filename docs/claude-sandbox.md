@@ -205,7 +205,10 @@ fails with `overlay: ... userxattr`). Before the agent starts, the setup script
 runs `podman system service` on `/run/podman/podman.sock` (log in
 `/var/log/podman-docker-api.log`) and exports `DOCKER_HOST` to it, so Docker-API
 clients (compose, the Go docker client, Testcontainers) work without a
-hand-started service; `claude-sandbox-self-check` reports it. `openssh` is there for `ssh-keygen`
+hand-started service; `claude-sandbox-self-check` reports it. In a guarded session it also routes
+the sandbox's default through its egress guard, so a typed address (HTTP, HTTPS,
+ssh) reaches the guard and is let through when `sandbox-proxy allow` lists a
+range holding it; the self-check reports that route too. `openssh` is there for `ssh-keygen`
 only (no sshd, no ssh config).
 
 Browser and media tools (`pw-node`, playwright, ffmpeg/ffprobe,

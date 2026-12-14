@@ -149,7 +149,7 @@ encoded or unreadable bodies.
   `~/.config/sandbox-proxy/allow.json`, key `push`; git-ssh-broker refuses a push
   anywhere else, and every push while the list is empty (see
   [git-ssh-broker](./git-ssh-broker.md)).
-- SSH hosts for guarded sandboxes: `sandbox-proxy allow ssh add <host|*.domain>`,
+- SSH hosts for guarded sandboxes: `sandbox-proxy allow ssh add <host|*.domain|address[/prefix]>`,
   `remove`, `list`, key `ssh` of `allow.json`; the egress guard relays ssh to
   port 22 of those hosts and no other (see [egress-guard](./egress-guard.md)).
   An unguarded sandbox (`SANDBOX_EGRESS=off`) needs no entry.

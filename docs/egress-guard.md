@@ -65,8 +65,8 @@ Known gaps of a guarded session:
 
 - Only ports 80 and 443 lead anywhere, plus `ssh` to the hosts of
   `sandbox-proxy allow ssh` (below). A connection to another port (a database
-  on 5432) reaches the guard's address and is refused; an address typed
-  instead of a name has no route at all.
+  on 5432) reaches the guard's address and is refused; one to a typed address
+  is routed to the guard and dropped there.
 - Java and Chromium (Playwright) reach the guard, but trust only their own
   stores: a host the guard decrypts fails their certificate check (the Gradle
   plugin portal, a wrapper download from services.gradle.org), while
@@ -109,7 +109,21 @@ Artifactory host is mapped to registry-proxy by the pod's `--add-host`
 settings is removed and recreated by the next `sandbox-proxy start`, which
 stops with a message while a sandbox still uses it.
 
-Each guard listens on `:53` (UDP and TCP), `:80` and `:443`. Its DNS answers
+Each guard listens on `:53` (UDP and TCP), `:80` and `:443`. It also answers for
+every address that reaches it from `sandbox-egress`: its container (with
+`NET_ADMIN`) routes every destination arriving on that interface to itself
+(`ip rule add iif <dev> lookup 100`, `local 0.0.0.0/0 dev lo table 100`), and
+`anyAddress` makes the `:80` and `:443` listeners `IP_TRANSPARENT`, without
+which the kernel refuses to answer from an address that is not its own.
+`net.ipv4.conf.all.arp_ignore=1` keeps each guard answering ARP for its own
+address only: with every address local, both guards would claim every address
+on `sandbox-egress`, and a sandbox could take the log guard for its enforcing
+one. A
+guarded sandbox's setup routes its default through its guard
+(`ip route replace default via <guard>`; `claude-sandbox-self-check` reports
+it), so HTTP and HTTPS to a typed address reach the guard like a name does: the
+`Host` header names the address, and a TLS hello that names no server is
+taken for the address the client connected to. Its DNS answers
 every A question with the guard's own address, except `localNames`
 (registry-proxy, registry-cache and mcp-proxy, with their addresses above),
 answers AAAA and every other type with no records, and asks no other server,
@@ -126,7 +140,10 @@ flight fails and is retried), and an unchanged list restarts nothing:
 - `fullAccess`: the hosts Claude Code signs in and talks to
   (`api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`,
   `claude.ai`) and the user's list, `sandbox-proxy allow web add|remove|list
-  <host|*.domain>` (`~/.config/sandbox-proxy/allow.json`, key `web`).
+  <host|*.domain|address[/prefix]>` (`~/.config/sandbox-proxy/allow.json`, key
+  `web`). An address or an address range (`10.20.98.15`, `10.20.0.0/16`) admits
+  a typed address inside it, and a host name one of whose addresses is inside
+  it: the guard resolves the name, and dials the address it checked.
 - `pathAccess`: one entry per push owner (`sandbox-proxy allow push`), so
   `git@github.com:zero4573` also allows every method under
   `https://github.com/zero4573/`; `ssh.bitbucket.org` maps to `bitbucket.org`.
@@ -134,11 +151,12 @@ flight fails and is retried), and an unchanged list restarts nothing:
   hosts.
 - `quietHosts`: the hosts whose refusals are not reported to the session.
 - `sshAccess`: the hosts a guarded sandbox may open ssh to, `sandbox-proxy
-  allow ssh add|remove|list <host|*.domain>` (key `ssh`). The sandbox's
+  allow ssh add|remove|list <host|*.domain|address[/prefix]>` (key `ssh`). The sandbox's
   `/etc/ssh/ssh_config` (written when login keys exist) sets `ProxyCommand
   egress-guard connect %h %p`, which asks the guard's `:80` listener for
   `CONNECT <host>:22`; the guard resolves the name itself and relays the bytes
-  unread. Only port 22 of a host name is relayed; a refusal is journaled with
+  unread. An address range admits an address inside it and a name resolving
+  into it, which is dialed at the address checked. Only port 22 is relayed; a refusal is journaled with
   method `SSH` and reported to the session like a web one. An ssh host gets no
   web access, and an ssh client that ignores the system config (or `-F`)
   goes nowhere.
@@ -156,7 +174,9 @@ only and mounted into the guard containers alone.
 | any method to a `fullAccess` host (`api.anthropic.com`, `*.timeplay.me`) | the TLS connection is spliced to the site untouched, its hello replayed: no decryption, the client sees the site's own certificate |
 | any method under a `pathAccess` entry (`github.com/zero4573`) | forwarded; the entry is a host and a whole path component, so `github.com/zero4573x` and another host are outside it |
 | `POST .../git-upload-pack` with git's content type to a `gitFetchHosts` host | forwarded, so `git clone` and `git fetch` over HTTPS work from the forges |
-| `GET` and `HEAD` to anywhere | forwarded when it has no body, is no connection upgrade, and its URL and headers are under `maxUrlBytes` (4096) and `maxHeaderBytes` (16384) |
+| any method to an address, or a name resolving to one, inside a `fullAccess` range (`10.20.0.0/16`) | as a `fullAccess` host, rule `full-access-range`, dialed at the address checked |
+| anything to a typed address outside every range | 403, rule `address`, naming `sandbox-proxy allow web add <address>` (or its /24) |
+| `GET` and `HEAD` to any host name | forwarded when it has no body, is no connection upgrade, and its URL and headers are under `maxUrlBytes` (4096) and `maxHeaderBytes` (16384) |
 | anything else | 403 naming `sandbox-proxy allow web add <host>`, nothing reaches the site, and the session is told (above) |
 
 A `*.domain` entry covers every subdomain and not the domain itself. A path

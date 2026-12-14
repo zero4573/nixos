@@ -108,7 +108,7 @@ proxy allow push remove git@github.com:acme > /dev/null
 set_allowed push '["git@ok.example:one","https://evil.example/x"]'
 [ "$(proxy allow push list)" = git@ok.example:one ] || fail "a hand-edited bad push owner is passed on: $(proxy allow push list)"
 
-for bad in "" '*' '*.com' 'https://example.org' 'example.org/path' 'exa mple.org' localhost '*.*.example.org' 'a..example.org'; do
+for bad in "" '*' '*.com' 'https://example.org' 'example.org/path' 'exa mple.org' localhost '*.*.example.org' 'a..example.org' '10.20.51.256' '10.20.0.0/33' '10.20.0.0/' '10.20.0/16' '10.20.0.0/16/1'; do
   if proxy allow web add "$bad" > /dev/null; then fail "allow web add accepted '$bad'"; fi
 done
 [ -z "$(proxy allow web list)" ] || fail "egress hosts listed before any was added"
@@ -118,14 +118,19 @@ proxy allow web add api.example.org > /dev/null
 [ "$(proxy allow web list)" = $'*.timeplay.me\napi.example.org' ] || fail "egress hosts after add: $(proxy allow web list)"
 proxy allow web remove api.example.org > /dev/null
 [ "$(proxy allow web list)" = '*.timeplay.me' ] || fail "egress hosts after remove: $(proxy allow web list)"
+out="$(proxy allow web add 10.20.0.0/16)" || fail "allow web add refused a range: $out"
+grep -q '10.20.0.0/16' <<< "$out" || fail "allow web add of a range said: $out"
+[ "$(proxy allow web list)" = $'*.timeplay.me\n10.20.0.0/16' ] || fail "egress hosts after adding a range: $(proxy allow web list)"
 
-for bad in "" '*' 'carnival-prod' '10.20.51.13' 'timeplay@carnival-prod.timeplay.me' 'carnival-prod.timeplay.me:22'; do
+for bad in "" '*' 'carnival-prod' '10.20.51.300' '10.20.51.13:22' 'timeplay@carnival-prod.timeplay.me' 'carnival-prod.timeplay.me:22'; do
   if proxy allow ssh add "$bad" > /dev/null; then fail "allow ssh add accepted '$bad'"; fi
 done
 proxy allow ssh add Carnival-Prod.TimePlay.me > /dev/null
 proxy allow ssh add '*.dev.example.org' > /dev/null
-[ "$(proxy allow ssh list)" = $'*.dev.example.org\ncarnival-prod.timeplay.me' ] || fail "ssh hosts after add: $(proxy allow ssh list)"
-[ "$(proxy allow web list)" = '*.timeplay.me' ] || fail "allow ssh add changed the web hosts: $(proxy allow web list)"
+proxy allow ssh add 10.20.98.0/24 > /dev/null
+proxy allow ssh add 10.20.51.13 > /dev/null
+[ "$(proxy allow ssh list)" = $'*.dev.example.org\n10.20.51.13\n10.20.98.0/24\ncarnival-prod.timeplay.me' ] || fail "ssh hosts after add: $(proxy allow ssh list)"
+[ "$(proxy allow web list)" = $'*.timeplay.me\n10.20.0.0/16' ] || fail "allow ssh add changed the web hosts: $(proxy allow web list)"
 
 set_allowed push '["git@github.com:Zero4573","git@ssh.bitbucket.org:streamsix","git@git.example.net:team/repo"]'
 start_egress() {
@@ -144,10 +149,15 @@ start_egress > /dev/null
 grep -q -- '--internal --disable-dns --ip-range 172.30.97.128-172.30.97.254 --subnet 172.30.97.0/24 sandbox-egress$' "$tmp/state/networks" || fail "the sandbox-egress network is not created internal, without DNS, leasing above .127: $(cat "$tmp/state/networks")"
 if grep -q -- '--internal.*sandbox-egress-out' "$tmp/state/networks"; then fail "the guard's outside network is internal"; fi
 guard_config="$tmp/run/sandbox-proxy/egress-guard.json"
+jq -e '.anyAddress == true' "$guard_config" > /dev/null || fail "the guard does not answer for every address: $(jq -c . "$guard_config")"
+grep -q -- '--cap-add NET_ADMIN' "$tmp/state/last-run" || fail "the guard cannot route other addresses to itself: $(cat "$tmp/state/last-run")"
+grep -q -- '--sysctl net.ipv4.conf.all.arp_ignore=1' "$tmp/state/last-run" || fail "both guards answer ARP for every address, so a sandbox can reach the log guard as its enforcing one: $(cat "$tmp/state/last-run")"
+grep -q 'ip route add local 0.0.0.0/0 dev lo table 100' "$tmp/state/last-run" || fail "the guard does not accept every address: $(cat "$tmp/state/last-run")"
+grep -q 'egress-guard 172.30.97.5$' "$tmp/state/last-run" || fail "the log guard is not told its address: $(cat "$tmp/state/last-run")"
 [ "$(jq -c '.pathAccess' "$guard_config")" = '["github.com/Zero4573","bitbucket.org/streamsix","git.example.net/team/repo"]' ] || fail "pathAccess: $(jq -c '.pathAccess' "$guard_config")"
 [ "$(jq -c '.gitFetchHosts' "$guard_config")" = '["bitbucket.org","git.example.net","github.com","gitlab.com"]' ] || fail "gitFetchHosts: $(jq -c '.gitFetchHosts' "$guard_config")"
-jq -e '.fullAccess | index("*.timeplay.me") and index("api.anthropic.com")' "$guard_config" > /dev/null || fail "fullAccess: $(jq -c '.fullAccess' "$guard_config")"
-[ "$(jq -c '.sshAccess' "$guard_config")" = '["*.dev.example.org","carnival-prod.timeplay.me"]' ] || fail "sshAccess: $(jq -c '.sshAccess' "$guard_config")"
+jq -e '.fullAccess | index("*.timeplay.me") and index("api.anthropic.com") and index("10.20.0.0/16")' "$guard_config" > /dev/null || fail "fullAccess: $(jq -c '.fullAccess' "$guard_config")"
+[ "$(jq -c '.sshAccess' "$guard_config")" = '["*.dev.example.org","10.20.51.13","10.20.98.0/24","carnival-prod.timeplay.me"]' ] || fail "sshAccess: $(jq -c '.sshAccess' "$guard_config")"
 if jq -e '.fullAccess | index("carnival-prod.timeplay.me")' "$guard_config" > /dev/null; then fail "an ssh host got full web access"; fi
 jq -e '.quietHosts | index("http-intake.logs.us5.datadoghq.com") and index("mcp-proxy.anthropic.com")' "$guard_config" > /dev/null || fail "quietHosts: $(jq -c '.quietHosts' "$guard_config")"
 [ "$(jq -c '[.address, .logOnly]' "$guard_config")" = '["172.30.97.2",false]' ] || fail "the enforcing guard: $(jq -c . "$guard_config")"

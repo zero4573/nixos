@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -15,20 +16,24 @@ import (
 const sshPort = "22"
 
 func (p *policy) decideSSH(host, port string) verdict {
-	switch {
-	case net.ParseIP(host) != nil:
-		return deny("ssh", "ssh goes through the guard only to a host name, not an address")
-	case port != sshPort:
+	if port != sshPort {
 		return deny("ssh", "the guard relays ssh on only port 22, not "+port)
-	case matchesAny(p.sshAccess, host):
+	}
+	if matchesAny(p.sshAccess.names, host) {
 		return allow("ssh")
+	}
+	if addr, ok := p.admits(p.sshAccess, host); ok {
+		return verdict{allowed: true, rule: "ssh-range", address: addr.String()}
 	}
 	return deny("ssh", "ssh to "+host+" is not allowed")
 }
 
 func (p *policy) unblockSSH(host, port string) string {
-	if net.ParseIP(host) != nil || port != sshPort {
-		return "nothing allows it: ssh goes through the guard only to port 22 of a host name"
+	if port != sshPort {
+		return "nothing allows it: ssh goes through the guard only to port 22"
+	}
+	if example := rangeExample(host); example != "" {
+		return fmt.Sprintf("`sandbox-proxy allow ssh add %s` (or a range holding it, like %s) lets every guarded sandbox open ssh to it", host, example)
 	}
 	return fmt.Sprintf("`sandbox-proxy allow ssh add %s` lets every guarded sandbox open ssh to %s", host, host)
 }
@@ -55,7 +60,7 @@ func (g *guard) serveSSH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, refusalBody(verdict.reason, unblock), http.StatusForbidden)
 		return
 	}
-	upstream, err := g.dial("tcp", net.JoinHostPort(host, port))
+	upstream, err := g.dial("tcp", net.JoinHostPort(cmp.Or(verdict.address, host), port))
 	if err != nil {
 		http.Error(w, "egress-guard: "+host+": "+err.Error(), http.StatusBadGateway)
 		return

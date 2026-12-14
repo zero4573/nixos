@@ -24,6 +24,12 @@ EGRESS_REGISTRY_PROXY_IP="172.30.97.3"
 EGRESS_MCP_PROXY_IP="172.30.97.4"
 EGRESS_LOG_GUARD_IP="172.30.97.5"
 EGRESS_REGISTRY_CACHE_IP="172.30.97.6"
+# shellcheck disable=SC2016 # the script expands inside the guard container
+EGRESS_GUARD_ANY_ADDRESS='set -e
+set -- $(ip -o -4 addr show | grep " inet $1/")
+ip route add local 0.0.0.0/0 dev lo table 100
+ip rule add iif "${2%:}" lookup 100 priority 100
+exec /usr/local/bin/egress-guard -config /etc/egress-guard.json'
 EGRESS_OUT_NETWORK_NAME="sandbox-egress-out"
 EGRESS_OUT_NETWORK_SUBNET="172.30.96.0/24"
 EGRESS_CA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-proxy/egress-ca"
@@ -46,10 +52,12 @@ Usage:
   sandbox-proxy status
 
 What a sandbox may reach (~/.config/sandbox-proxy/allow.json), each <kind> add|remove|list:
-  sandbox-proxy allow web <add|remove|list> <host|*.domain>   (every method on ports 80
-                                        and 443 from a sandbox behind egress-guard, untouched)
-  sandbox-proxy allow ssh <add|remove|list> <host|*.domain>   (ssh on port 22 from a
-                                        sandbox behind egress-guard)
+  sandbox-proxy allow web <add|remove|list> <host|*.domain|address[/prefix]>   (every method
+                                        on ports 80 and 443 from a sandbox behind egress-guard,
+                                        untouched; an address range also admits a host name
+                                        whose address is in it)
+  sandbox-proxy allow ssh <add|remove|list> <host|*.domain|address[/prefix]>   (ssh on port
+                                        22 from a sandbox behind egress-guard)
   sandbox-proxy allow push <add|remove|list> <git@host:owner[/repo]>   (where the sandboxes
                                         may push and add remotes; none: no push)
 
@@ -742,10 +750,15 @@ valid_host_pattern() {
   [[ "$1" =~ ^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] && [[ "$1" != \*.*([!.]) ]]
 }
 
+valid_address_range() {
+  local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  [[ "$1" =~ ^$octet(\.$octet){3}(/(3[0-2]|[12]?[0-9]))?$ ]]
+}
+
 valid_allow_entry() {
   case "$1" in
     push) valid_push_owner "$2" ;;
-    web|ssh) valid_host_pattern "$2" ;;
+    web|ssh) valid_host_pattern "$2" || valid_address_range "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -771,10 +784,14 @@ apply_egress_rules() {
   fi
 }
 
+range_note() {
+  if valid_address_range "$1"; then echo "; a host name whose address is in it too"; fi
+}
+
 allow_granted() {
   case "$1" in
-    web) echo "guarded sandboxes may send anything to $2 (ports 80 and 443)" ;;
-    ssh) echo "guarded sandboxes may open ssh to $2 (port 22)" ;;
+    web) echo "guarded sandboxes may send anything to $2 (ports 80 and 443$(range_note "$2"))" ;;
+    ssh) echo "guarded sandboxes may open ssh to $2 (port 22$(range_note "$2"))" ;;
     push) echo "sandboxes may push to $2 (new sandboxes; running ones need a restart)" ;;
   esac
 }
@@ -792,7 +809,7 @@ cmd_allow() {
         if [ "$kind" = push ]; then
           echo "sandbox-proxy: allow push $sub requires git@<host>:<owner> or git@<host>:<owner>/<repo>" >&2
         else
-          echo "sandbox-proxy: allow $kind $sub requires a host name or *.<domain> (no scheme, port or path)" >&2
+          echo "sandbox-proxy: allow $kind $sub requires a host name, *.<domain>, an IPv4 address or an address range like 10.20.0.0/16 (no scheme, port or path)" >&2
         fi
         exit 1
       fi
@@ -821,7 +838,7 @@ egress_guard_config_json() {
     --argjson ssh "$(allow_entries ssh | jq -R . | jq -s .)" '
     def https_host: {"ssh.bitbucket.org": "bitbucket.org", "ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}[.] // .;
     ($owners | map(capture("^git@(?<host>[^:]+):(?<path>.+)$") | .host |= (ascii_downcase | https_host))) as $grants
-    | {address: $address, logOnly: $logOnly,
+    | {address: $address, logOnly: $logOnly, anyAddress: true,
        localNames: {"registry-proxy": $registryProxy, "registry-cache": $registryCache, "mcp-proxy": $mcpProxy},
        caCert: "/etc/egress-guard/ca/ca.crt", caKey: "/etc/egress-guard/ca/ca.key",
        fullAccess: ($builtIn + $allowed | unique),
@@ -889,8 +906,10 @@ run_egress_guard() {
     -v "$EGRESS_GUARD:/usr/local/bin/egress-guard:ro" \
     -v "$config_file:/etc/egress-guard.json:ro" \
     -v "$EGRESS_CA_DIR:/etc/egress-guard/ca:ro" \
-    --entrypoint /usr/local/bin/egress-guard \
-    "$CADDY_IMAGE" -config /etc/egress-guard.json >/dev/null
+    --cap-add NET_ADMIN \
+    --sysctl net.ipv4.conf.all.arp_ignore=1 \
+    --entrypoint /bin/sh \
+    "$CADDY_IMAGE" -c "$EGRESS_GUARD_ANY_ADDRESS" egress-guard "$ip" >/dev/null
 }
 
 start_egress() {

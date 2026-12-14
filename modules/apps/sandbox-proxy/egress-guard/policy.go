@@ -2,12 +2,16 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path"
 	"strings"
+	"time"
 )
 
 type config struct {
@@ -24,6 +28,7 @@ type config struct {
 	GitFetchHosts  []string          `json:"gitFetchHosts"`
 	QuietHosts     []string          `json:"quietHosts"`
 	SSHAccess      []string          `json:"sshAccess"`
+	AnyAddress     bool              `json:"anyAddress"`
 	MaxURLBytes    int               `json:"maxUrlBytes"`
 	MaxHeaderBytes int               `json:"maxHeaderBytes"`
 }
@@ -59,10 +64,15 @@ func parseHostPattern(entry string) (hostPattern, error) {
 	if rest, found := strings.CutPrefix(name, "*."); found {
 		pattern = hostPattern{name: rest, subdomains: true}
 	}
-	if pattern.name == "" || strings.ContainsAny(pattern.name, "*/:@ ") || !strings.Contains(pattern.name, ".") {
+	if pattern.name == "" || strings.ContainsAny(pattern.name, "*/:@ ") || !strings.Contains(pattern.name, ".") || hasNumericTopLabel(pattern.name) {
 		return hostPattern{}, fmt.Errorf("%q is not a host name or *.domain", entry)
 	}
 	return pattern, nil
+}
+
+func hasNumericTopLabel(name string) bool {
+	top := name[strings.LastIndex(name, ".")+1:]
+	return top != "" && strings.Trim(top, "0123456789") == ""
 }
 
 func (p hostPattern) matches(host string) bool {
@@ -70,6 +80,86 @@ func (p hostPattern) matches(host string) bool {
 		return strings.HasSuffix(host, "."+p.name)
 	}
 	return host == p.name
+}
+
+type access struct {
+	names  []hostPattern
+	ranges []netip.Prefix
+}
+
+func parseAddressRange(entry string) (netip.Prefix, bool) {
+	entry = strings.TrimSpace(entry)
+	if prefix, err := netip.ParsePrefix(entry); err == nil {
+		return prefix.Masked(), true
+	}
+	if addr, err := netip.ParseAddr(entry); err == nil {
+		return netip.PrefixFrom(addr, addr.BitLen()), true
+	}
+	return netip.Prefix{}, false
+}
+
+func parseAccess(entries []string) (access, error) {
+	var a access
+	for _, entry := range entries {
+		if prefix, ok := parseAddressRange(entry); ok {
+			a.ranges = append(a.ranges, prefix)
+			continue
+		}
+		pattern, err := parseHostPattern(entry)
+		if err != nil {
+			return access{}, fmt.Errorf("%w, an address or an address range", err)
+		}
+		a.names = append(a.names, pattern)
+	}
+	return a, nil
+}
+
+func inRanges(ranges []netip.Prefix, addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, prefix := range ranges {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func lookupAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+func (p *policy) admits(a access, host string) (netip.Addr, bool) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap(), inRanges(a.ranges, addr)
+	}
+	if len(a.ranges) == 0 {
+		return netip.Addr{}, false
+	}
+	addrs, err := p.lookup(context.Background(), host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	for _, addr := range addrs {
+		if inRanges(a.ranges, addr) {
+			return addr.Unmap(), true
+		}
+	}
+	return netip.Addr{}, false
+}
+
+func isAddress(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
+}
+
+func rangeExample(host string) string {
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.Is4() {
+		return ""
+	}
+	return netip.PrefixFrom(addr, 24).Masked().String()
 }
 
 type pathGrant struct {
@@ -95,29 +185,27 @@ func (g pathGrant) matches(host, cleanPath string) bool {
 }
 
 type policy struct {
-	fullAccess     []hostPattern
+	fullAccess     access
 	pathAccess     []pathGrant
 	gitFetchHosts  []hostPattern
 	quietHosts     []hostPattern
-	sshAccess      []hostPattern
+	sshAccess      access
 	maxURLBytes    int
 	maxHeaderBytes int
+	lookup         func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 func newPolicy(cfg config) (*policy, error) {
-	p := &policy{maxURLBytes: cfg.MaxURLBytes, maxHeaderBytes: cfg.MaxHeaderBytes}
+	p := &policy{maxURLBytes: cfg.MaxURLBytes, maxHeaderBytes: cfg.MaxHeaderBytes, lookup: lookupAddresses}
 	if p.maxURLBytes <= 0 {
 		p.maxURLBytes = defaultMaxURLBytes
 	}
 	if p.maxHeaderBytes <= 0 {
 		p.maxHeaderBytes = defaultMaxHeaderBytes
 	}
-	for _, entry := range cfg.FullAccess {
-		pattern, err := parseHostPattern(entry)
-		if err != nil {
-			return nil, fmt.Errorf("fullAccess: %w", err)
-		}
-		p.fullAccess = append(p.fullAccess, pattern)
+	var err error
+	if p.fullAccess, err = parseAccess(cfg.FullAccess); err != nil {
+		return nil, fmt.Errorf("fullAccess: %w", err)
 	}
 	for _, entry := range cfg.GitFetchHosts {
 		pattern, err := parseHostPattern(entry)
@@ -133,12 +221,8 @@ func newPolicy(cfg config) (*policy, error) {
 		}
 		p.quietHosts = append(p.quietHosts, pattern)
 	}
-	for _, entry := range cfg.SSHAccess {
-		pattern, err := parseHostPattern(entry)
-		if err != nil {
-			return nil, fmt.Errorf("sshAccess: %w", err)
-		}
-		p.sshAccess = append(p.sshAccess, pattern)
+	if p.sshAccess, err = parseAccess(cfg.SSHAccess); err != nil {
+		return nil, fmt.Errorf("sshAccess: %w", err)
 	}
 	for _, entry := range cfg.PathAccess {
 		grant, err := parsePathGrant(entry)
@@ -159,8 +243,15 @@ func matchesAny(patterns []hostPattern, host string) bool {
 	return false
 }
 
-func (p *policy) hasFullAccess(host string) bool {
-	return matchesAny(p.fullAccess, strings.ToLower(host))
+func (p *policy) fullAccessTo(host string) (verdict, bool) {
+	host = strings.ToLower(host)
+	if matchesAny(p.fullAccess.names, host) {
+		return allow("full-access"), true
+	}
+	if addr, ok := p.admits(p.fullAccess, host); ok {
+		return verdict{allowed: true, rule: "full-access-range", address: addr.String()}, true
+	}
+	return verdict{}, false
 }
 
 func (p *policy) isQuiet(host string) bool {
@@ -169,6 +260,9 @@ func (p *policy) isQuiet(host string) bool {
 
 func (p *policy) unblock(host string) string {
 	host = strings.ToLower(host)
+	if example := rangeExample(host); example != "" {
+		return fmt.Sprintf("`sandbox-proxy allow web add %s` (or a range holding it, like %s) lets every sandbox send anything to it", host, example)
+	}
 	wholeHost := fmt.Sprintf("`sandbox-proxy allow web add %s` lets every sandbox send anything to %s", host, host)
 	if matchesAny(p.gitFetchHosts, host) {
 		return fmt.Sprintf("`sandbox-proxy allow push add git@%s:<owner>` allows every method under https://%s/<owner>/ and pushes to it, while %s, every account on it included", host, host, wholeHost)
@@ -180,6 +274,7 @@ type verdict struct {
 	allowed bool
 	rule    string
 	reason  string
+	address string
 }
 
 func allow(rule string) verdict        { return verdict{allowed: true, rule: rule} }
@@ -223,8 +318,11 @@ func asksForUpgrade(r *http.Request) bool {
 
 func (p *policy) decide(host string, r *http.Request) verdict {
 	host = strings.ToLower(host)
-	if matchesAny(p.fullAccess, host) {
-		return allow("full-access")
+	if granted, ok := p.fullAccessTo(host); ok {
+		return granted
+	}
+	if isAddress(host) {
+		return deny("address", host+" is an address outside every allowed range")
 	}
 	cleanPath, plain := plainPath(r.URL.EscapedPath())
 	if plain {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -75,7 +76,7 @@ func newGuard(cfg config, authority *authority, out io.Writer) (*guard, error) {
 		journal:   &journal{out: out},
 		ledger:    newLedger(),
 		transport: &http.Transport{
-			DialContext:           dialer.DialContext,
+			DialContext:           dialPinned(dialer.DialContext),
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: 10 * time.Minute,
@@ -83,6 +84,19 @@ func newGuard(cfg config, authority *authority, out io.Writer) (*guard, error) {
 		},
 		dial: dialer.Dial,
 	}, nil
+}
+
+type pinnedAddress struct{}
+
+func dialPinned(dial func(ctx context.Context, network, address string) (net.Conn, error)) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if pinned, ok := ctx.Value(pinnedAddress{}).(string); ok {
+			if _, port, err := net.SplitHostPort(address); err == nil {
+				address = net.JoinHostPort(pinned, port)
+			}
+		}
+		return dial(ctx, network, address)
+	}
 }
 
 func hostOnly(hostport string) string {
@@ -117,6 +131,9 @@ func (g *guard) forward(w http.ResponseWriter, r *http.Request, scheme, host str
 			out.Out.URL.Scheme = scheme
 			out.Out.URL.Host = host
 			out.Out.Host = host
+			if verdict.address != "" {
+				out.Out = out.Out.WithContext(context.WithValue(out.Out.Context(), pinnedAddress{}, verdict.address))
+			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			http.Error(w, "egress-guard: "+host+": "+err.Error(), http.StatusBadGateway)

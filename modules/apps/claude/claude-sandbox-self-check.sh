@@ -56,6 +56,16 @@ else
   missing=1
 fi
 
+if [[ -n "${SANDBOX_EGRESS_GUARD:-}" ]]; then
+  guard_ip="${SANDBOX_EGRESS_GUARD#http://}"
+  if [[ " $(ip route show default 2>/dev/null) " == *" via $guard_ip "* ]]; then
+    echo "ok: addresses outside the sandbox route through the guard $guard_ip"
+  else
+    echo "missing: the default route is not via the guard $guard_ip, so a bare address can't reach it"
+    missing=1
+  fi
+fi
+
 if command -v nix > /dev/null &&
   "$timeout_cmd" 10 nix store info > /dev/null 2>&1; then
   echo "info: nix store answering"

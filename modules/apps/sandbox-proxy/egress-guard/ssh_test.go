@@ -89,7 +89,7 @@ func TestSSHOutsideTheAllowedHostsIsRefused(t *testing.T) {
 	for _, target := range []struct{ host, port, unblock string }{
 		{"example.com", "22", "sandbox-proxy allow ssh add example.com"},
 		{"carnival-prod.timeplay.me", "2222", "only port 22"},
-		{"10.20.51.13", "22", "a host name"},
+		{"10.20.51.13", "22", "sandbox-proxy allow ssh add 10.20.51.13"},
 	} {
 		_, err := connectFor(t, guarded, target.host, target.port)
 		if err == nil || !strings.Contains(err.Error(), target.unblock) {

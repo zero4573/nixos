@@ -9,6 +9,7 @@ failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 pass() { echo "ok: $*"; }
 
+unset SANDBOX_EGRESS_GUARD
 stubs="$root/stubs"
 mkdir -p "$stubs"
 for t in git jj ssh-keygen kill pkill killall rg nix; do
@@ -46,6 +47,16 @@ fi
 run "docker api socket live" 0 "^ok: DOCKER_HOST socket at $docker_socket"
 DOCKER_HOST="unix://$root/no-such.sock" run "docker api socket absent" 1 '^missing: DOCKER_HOST .*no-such.sock is not a socket'
 DOCKER_HOST="" run "docker api host unset" 1 '^missing: DOCKER_HOST is not set'
+
+{
+  printf '#!%s\n' "$BASH"
+  cat <<'STUB'
+echo "default via ${STUB_ROUTE_VIA:-172.30.97.2} dev eth0"
+STUB
+} > "$stubs/ip"
+chmod +x "$stubs/ip"
+SANDBOX_EGRESS_GUARD=http://172.30.97.2 run "guarded route" 0 '^ok: addresses outside the sandbox route through the guard 172.30.97.2'
+SANDBOX_EGRESS_GUARD=http://172.30.97.2 STUB_ROUTE_VIA=10.0.2.2 run "unguarded route" 1 '^missing: the default route is not via the guard 172.30.97.2'
 
 export SELF_CHECK_TOOLS="$SELF_CHECK_TOOLS no-such-tool-xyz"
 run "missing tool" 1 '^missing: no-such-tool-xyz'

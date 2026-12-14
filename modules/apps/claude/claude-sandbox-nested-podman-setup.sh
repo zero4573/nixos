@@ -79,6 +79,11 @@ fi
 export XDG_RUNTIME_DIR=/run/user/0
 mkdir -p "$XDG_RUNTIME_DIR"
 
+if [ -n "${SANDBOX_EGRESS_GUARD:-}" ]; then
+  ip route replace default via "${SANDBOX_EGRESS_GUARD#http://}" ||
+    echo "claude-sandbox: no route through the egress guard; bare addresses stay unreachable" >&2
+fi
+
 docker_api_socket=/run/podman/podman.sock
 mkdir -p "${docker_api_socket%/*}"
 podman system service --time=0 "unix://$docker_api_socket" > /var/log/podman-docker-api.log 2>&1 &
