@@ -201,7 +201,11 @@ its copies, so the image needs nothing preinstalled. The nested podman toolchain
 lets the session run containers of its own. Its storage (`/var/lib/containers`)
 and `podman build`'s temp dir (`/var/tmp`) are anonymous volumes, since an
 overlay upperdir can't sit on the container's own overlayfs root (the build
-fails with `overlay: ... userxattr`). `openssh` is there for `ssh-keygen`
+fails with `overlay: ... userxattr`). Before the agent starts, the setup script
+runs `podman system service` on `/run/podman/podman.sock` (log in
+`/var/log/podman-docker-api.log`) and exports `DOCKER_HOST` to it, so Docker-API
+clients (compose, the Go docker client, Testcontainers) work without a
+hand-started service; `claude-sandbox-self-check` reports it. `openssh` is there for `ssh-keygen`
 only (no sshd, no ssh config).
 
 Browser and media tools (`pw-node`, playwright, ffmpeg/ffprobe,

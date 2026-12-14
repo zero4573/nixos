@@ -79,4 +79,9 @@ fi
 export XDG_RUNTIME_DIR=/run/user/0
 mkdir -p "$XDG_RUNTIME_DIR"
 
+docker_api_socket=/run/podman/podman.sock
+mkdir -p "${docker_api_socket%/*}"
+podman system service --time=0 "unix://$docker_api_socket" > /var/log/podman-docker-api.log 2>&1 &
+export DOCKER_HOST="unix://$docker_api_socket"
+
 exec "$@"

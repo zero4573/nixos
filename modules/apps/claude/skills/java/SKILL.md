@@ -76,10 +76,9 @@ podman build \
   digest (a floating tag can fail with "manifest unknown").
 
 ## Tests
-Unit tests run as usual. Testcontainers needs a Docker API: run
-`podman system service -t 0 unix:///tmp/podman.sock &`, then
-`DOCKER_HOST=unix:///tmp/podman.sock TESTCONTAINERS_RYUK_DISABLED=true`
-for the test command.
+Unit tests run as usual. Testcontainers uses the sandbox's Docker API, which
+`DOCKER_HOST` already points at; set `TESTCONTAINERS_RYUK_DISABLED=true` for
+the test command.
 
 ## Code navigation
 The LSP tool covers `.java` (jdtls, see the `lsp` skill). It imports the

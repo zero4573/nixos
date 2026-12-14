@@ -24,6 +24,10 @@ export SELF_CHECK_SETTINGS="$root/managed-settings.json"
 touch "$SELF_CHECK_CONTAINER_MARKER"
 good='{"permissions":{"allow":["Bash(killall:*)","Bash(kill:*)","Bash(pkill:*)"]}}'
 echo "$good" > "$SELF_CHECK_SETTINGS"
+docker_socket="$root/podman.sock"
+ssh-agent -a "$docker_socket" > "$root/agent.env"
+trap 'kill "$(sed -n "s/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p" "$root/agent.env")"; rm -rf "$root"' EXIT
+export DOCKER_HOST="unix://$docker_socket"
 
 run() {
   local name="$1" want="$2" re="$3" out rc=0
@@ -38,6 +42,10 @@ run "all present" 0 '^ok: managed settings'
 if grep -Eq '^missing:' <<< "$last_out"; then
   fail "all present: unexpected missing line"
 fi
+
+run "docker api socket live" 0 "^ok: DOCKER_HOST socket at $docker_socket"
+DOCKER_HOST="unix://$root/no-such.sock" run "docker api socket absent" 1 '^missing: DOCKER_HOST .*no-such.sock is not a socket'
+DOCKER_HOST="" run "docker api host unset" 1 '^missing: DOCKER_HOST is not set'
 
 export SELF_CHECK_TOOLS="$SELF_CHECK_TOOLS no-such-tool-xyz"
 run "missing tool" 1 '^missing: no-such-tool-xyz'

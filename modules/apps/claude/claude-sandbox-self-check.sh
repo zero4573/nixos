@@ -45,6 +45,17 @@ else
   missing=1
 fi
 
+docker_socket="${DOCKER_HOST#unix://}"
+if [[ -z "${DOCKER_HOST:-}" ]]; then
+  echo "missing: DOCKER_HOST is not set"
+  missing=1
+elif [[ -S "$docker_socket" ]]; then
+  echo "ok: DOCKER_HOST socket at $docker_socket"
+else
+  echo "missing: DOCKER_HOST $DOCKER_HOST is not a socket"
+  missing=1
+fi
+
 if command -v nix > /dev/null &&
   "$timeout_cmd" 10 nix store info > /dev/null 2>&1; then
   echo "info: nix store answering"
